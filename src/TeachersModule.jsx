@@ -4,7 +4,7 @@ import {sendPasswordResetEmail} from 'firebase/auth';
 import {auth, db} from './firebase';
 import {CLASS_OPTIONS, getClassLabel, getClassOptionsWithLegacy} from './classSystem';
 
-const modules=['Dashboard','Students','Admission','Attendance','Examinations','Question Paper Maker','Results & Report Cards','Homework','Timetable','Subjects & Syllabus','Fee Collection','Teachers & Staff'];
+const modules=['Dashboard','Students','Admission','Attendance','Examinations','Question Paper Maker','Results & Report Cards','Student Performance & Progress','Homework','Timetable','Subjects & Syllabus','Fee Collection','Teachers & Staff'];
 const blank={name:'',email:'',phone:'',employeeId:'',designation:'Teacher',qualification:'',joiningDate:'',classes:[],subjects:'',status:'Active'};
 const normalizeClasses=value=>Array.isArray(value)?value.map(x=>String(x).trim()).filter(Boolean):String(value||'').split(',').map(x=>x.trim()).filter(Boolean);
 const field={width:'100%',padding:10,border:'1px solid #cbd5e1',borderRadius:8,boxSizing:'border-box',background:'#fff'};
