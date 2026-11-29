@@ -25,7 +25,7 @@ export default function StudentPerformanceModule({schoolId:propSchoolId,schoolNa
  const teacherId=profile?.teacherId||'';
  const [sessions,setSessions]=useState([]),[sessionId,setSessionId]=useState('');
  const [subjects,setSubjects]=useState([]),[plans,setPlans]=useState([]),[teachers,setTeachers]=useState([]);
- const [entries,setEntries]=useState([]),[settings,setSettings]=useState(null);
+ const [entries,setEntries]=useState([]),[performanceRemarks,setPerformanceRemarks]=useState([]),[settings,setSettings]=useState(null);
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [mode,setMode]=useState('class'),[className,setClassName]=useState(''),[subjectId,setSubjectId]=useState('');
  const [student,setStudent]=useState(null),[selectedSubject,setSelectedSubject]=useState(null),[chapterIndex,setChapterIndex]=useState(-1),[topicIndex,setTopicIndex]=useState(-1);
@@ -40,13 +40,39 @@ export default function StudentPerformanceModule({schoolId:propSchoolId,schoolNa
   setLoading(true);
   const un=[];
   un.push(onSnapshot(query(collection(db,'academicSessions'),where('schoolId','==',schoolId)),s=>{const r=s.docs.map(d=>({id:d.id,...d.data()}));setSessions(r);setSessionId(old=>old||r.find(x=>x.status==='Active')?.id||r[0]?.id||'');},e=>setError(e.message)));
-  un.push(onSnapshot(query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId)),s=>setSubjects(s.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType)),e=>setError(e.message)));
-  un.push(onSnapshot(query(collection(db,'syllabusPlans'),where('schoolId','==',schoolId)),s=>setPlans(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(e.message)));
-  un.push(onSnapshot(query(collection(db,'studentPerformanceEntries'),where('schoolId','==',schoolId)),s=>{setEntries(s.docs.map(d=>({id:d.id,...d.data()})));setLoading(false);},e=>{setError(e.message);setLoading(false);}));
-  un.push(onSnapshot(query(collection(db,'teachers'),where('schoolId','==',schoolId)),s=>setTeachers(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(e.message)));
-  un.push(onSnapshot(query(collection(db,'studentPerformanceSettings'),where('schoolId','==',schoolId)),s=>setSettings(s.docs[0]?{id:s.docs[0].id,...s.docs[0].data()}:null),e=>setError(e.message)));
+  un.push(onSnapshot(isTeacher?query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('teacherIds','array-contains',teacherId)):query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId)),s=>setSubjects(s.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType)),e=>setError(e.message)));
+  un.push(onSnapshot(isTeacher?query(collection(db,'syllabusPlans'),where('schoolId','==',schoolId),where('teacherIds','array-contains',teacherId)):query(collection(db,'syllabusPlans'),where('schoolId','==',schoolId)),s=>setPlans(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(e.message)));
+  if(!isTeacher){un.push(onSnapshot(query(collection(db,'studentPerformanceEntries'),where('schoolId','==',schoolId)),s=>{setEntries(s.docs.map(d=>({id:d.id,...d.data()})));setLoading(false);},e=>{setError(e.message);setLoading(false);}));}
+  if(!isTeacher)un.push(onSnapshot(query(collection(db,'teachers'),where('schoolId','==',schoolId)),s=>setTeachers(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(e.message)));
+  un.push(onSnapshot(doc(db,'studentPerformanceSettings',schoolId),d=>setSettings(d.exists()?{id:d.id,...d.data()}:null),e=>setError(e.message)));
   return ()=>un.forEach(fn=>fn());
- },[schoolId]);
+ },[schoolId,isTeacher]);
+ // Teachers subscribe only to their assigned class + assigned subject combinations.
+ useEffect(()=>{
+  if(!schoolId||!isTeacher||!teacherId||!subjects.length){if(!isTeacher)setLoading(false);return;}
+  const assigned=subjects.filter(x=>(x.teacherIds||[]).includes(teacherId)&&x.status!=='Disabled'&&assignedClasses.includes(x.className));
+  if(!assigned.length){setEntries([]);setLoading(false);return;}
+  const un=[];const cache=new Map();
+  assigned.forEach(sub=>{const q=query(collection(db,'studentPerformanceEntries'),where('schoolId','==',schoolId),where('className','==',sub.className),where('subjectId','==',sub.id));un.push(onSnapshot(q,snap=>{snap.docs.forEach(d=>cache.set(d.id,{id:d.id,...d.data()}));setEntries([...cache.values()]);setLoading(false);},e=>{setError(e.message);setLoading(false);}));});
+  return ()=>un.forEach(fn=>fn());
+ },[schoolId,isTeacher,teacherId,subjects,assignedClasses]);
+ useEffect(()=>{
+  if(!schoolId){setPerformanceRemarks([]);return;}
+  if(!isTeacher){
+   const q=query(collection(db,'studentPerformanceRemarks'),where('schoolId','==',schoolId));
+   return onSnapshot(q,s=>setPerformanceRemarks(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(e.message));
+  }
+  // Teachers read remarks only for their own assigned subject/class combinations.
+  const assigned=subjects.filter(sub=>(sub.teacherIds||[]).includes(teacherId)&&assignedClasses.includes(sub.className)&&sub.status!=='Disabled');
+  if(!assigned.length){setPerformanceRemarks([]);return;}
+  const cache=new Map();
+  const un=assigned.map(sub=>onSnapshot(
+   query(collection(db,'studentPerformanceRemarks'),where('schoolId','==',schoolId),where('className','==',sub.className),where('subjectId','==',sub.id)),
+   snap=>{snap.docs.forEach(d=>cache.set(d.id,{id:d.id,...d.data()}));setPerformanceRemarks([...cache.values()]);},
+   e=>setError(e.message)
+  ));
+  return ()=>un.forEach(stop=>stop());
+ },[schoolId,isTeacher,subjects,teacherId,assignedClasses]);
  const classOptions=useMemo(()=>getClassOptionsWithLegacy([...CLASS_LIST,...sourceStudents.map(s=>s.className),...assignedClasses]).map(x=>x.value).filter(c=>!isTeacher||assignedClasses.includes(c)),[sourceStudents,assignedClasses,isTeacher]);
  useEffect(()=>{if(!className&&classOptions.length)setClassName(classOptions[0]);},[classOptions,className]);
  const visibleStudents=useMemo(()=>sourceStudents.filter(active).filter(s=>s.className===className),[sourceStudents,className]);
@@ -75,12 +101,12 @@ export default function StudentPerformanceModule({schoolId:propSchoolId,schoolNa
   finally{setBusy(false);}
  };
  const saveRemark=async(sub,text,kind='teacher')=>{
-  if(!student||!text.trim())return;const old=entryFor(student.id,sub.id);
-  const row={id:`${Date.now()}_${Math.random().toString(36).slice(2,7)}`,text:text.trim(),kind,by:auth.currentUser?.uid||'',byName:profile?.displayName||profile?.name||teachers.find(t=>t.id===teacherId)?.name||'School Admin',date,createdAt:new Date().toISOString()};
-  const payload={schoolId,schoolName:schoolName||'',sessionId,studentId:student.id,studentName:student.name||'',className:student.className||'',subjectId:sub.id,subjectName:sub.subjectName,remarks:[...(old?.remarks||[]),row],updatedAt:serverTimestamp()};
-  try{if(old)await updateDoc(doc(db,'studentPerformanceEntries',old.id),payload);else await addDoc(collection(db,'studentPerformanceEntries'),{...payload,topicProgress:{},createdAt:serverTimestamp()});setRemarks('');setNotice('Remark saved.');}catch(e){setError(e.message);}
+  if(!student||!sub||!text.trim()||!canUpdate(sub))return;
+  const row={schoolId,schoolName:schoolName||'',sessionId,studentId:student.id,studentName:student.name||'',className:student.className||'',section:student.section||'',subjectId:sub.id,subjectName:sub.subjectName,text:text.trim(),kind,by:auth.currentUser?.uid||'',byName:profile?.displayName||profile?.name||teachers.find(t=>t.id===teacherId)?.name||'School Admin',date,createdAt:serverTimestamp()};
+  try{await addDoc(collection(db,'studentPerformanceRemarks'),row);setRemarks('');setNotice('Remark saved.');}catch(e){setError(e.code==='permission-denied'?'Firestore Rules ne remark save karne ki permission nahi di.':e.message);}
  };
- const removeRemark=async(sub,entry,remark)=>{if(!isAdmin)return;try{await updateDoc(doc(db,'studentPerformanceEntries',entry.id),{remarks:(entry.remarks||[]).filter(r=>r.id!==remark.id),updatedAt:serverTimestamp()});}catch(e){setError(e.message);}};
+ const removeRemark=async(remark)=>{if(!isAdmin)return;try{await deleteDoc(doc(db,'studentPerformanceRemarks',remark.id));}catch(e){setError(e.message);}};
+ const currentRemarks=student&&selectedSubject?performanceRemarks.filter(r=>r.studentId===student.id&&r.subjectId===selectedSubject.id&&r.sessionId===sessionId):[];
  const groupRows=useMemo(()=>{const rows=sourceStudents.filter(active).filter(s=>s.className===className).map(s=>({student:s,percent:overallFor(s)}));return rows.filter(r=>filter==='all'||(filter==='good'?r.percent>=60:r.percent<60));},[sourceStudents,className,classSubjects,entries,filter]);
  const groupCounts=useMemo(()=>classOptions.map(c=>{const rows=sourceStudents.filter(active).filter(s=>s.className===c);const subs=subjects.filter(x=>x.className===c&&x.status!=='Disabled'&&(!sessionId||x.sessionId===sessionId));const values=rows.map(s=>({s,p:subs.length?Math.round(subs.reduce((a,x)=>a+progressForClass(s.id,x,c),0)/subs.length):0}));return {className:c,total:rows.length,good:values.filter(x=>x.p>=60).length,bad:values.filter(x=>x.p<60).length};}),[classOptions,sourceStudents,subjects,entries,sessionId,plans]);
  const publishSection=async(key,value)=>{const data={schoolId,schoolName:schoolName||'',sections:{...(settings?.sections||{}),[key]:value},updatedAt:serverTimestamp(),updatedBy:auth.currentUser?.uid||''};try{await setDoc(doc(db,'studentPerformanceSettings',schoolId),{...data,createdAt:settings?.createdAt||serverTimestamp()},{merge:true});setNotice('Parent visibility settings saved.');}catch(e){setError(e.message);}};
@@ -102,7 +128,7 @@ export default function StudentPerformanceModule({schoolId:propSchoolId,schoolNa
   {student&&<div style={card}><button style={soft} onClick={()=>setStudent(null)}>← Back to Students</button><h3>{student.name} — {getClassLabel(student.className)}</h3><p>Admission No: {student.admissionNo||'—'} · Overall: <b style={{color:color(overallFor(student))}}>{overallFor(student)}%</b> · {band(overallFor(student))}</p>
    <div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'10px 0'}}>{currentStudentProgress.map(({sub,percent:p})=><button key={sub.id} style={soft} onClick={()=>openSubject(sub)}>{sub.subjectName}: {p}%</button>)}</div>
    {selectedSubject&&<div style={{border:'1px solid #dbeafe',borderRadius:10,padding:12,marginTop:10}}><button style={soft} onClick={()=>setSelectedSubject(null)}>← All Subjects</button><h4>{selectedSubject.subjectName} — Chapters & Topics</h4>{(currentPlan?.chapters||[]).map((ch,ci)=><div key={ci} style={{borderTop:'1px solid #e2e8f0',padding:'10px 0'}}><button style={{...soft,width:'100%',textAlign:'left'}} onClick={()=>setChapterIndex(chapterIndex===ci?-1:ci)}>{ch.title||`Chapter ${ci+1}`} · {normTopics([ch]).length} Topics · {(()=>{const ts=normTopics([ch]);return ts.length?Math.round(ts.reduce((a,t,ti)=>a+pct(currentEntry?.topicProgress?.[`${ci}_${ti}`]?.percent),0)/ts.length):0;})()}%</button>{chapterIndex===ci&&<div style={{padding:8}}>{normTopics([ch]).map((t,ti)=>{const real=currentTopics.findIndex(x=>x.chapter===t.chapter&&x.name===t.name);const value=currentEntry?.topicProgress?.[`${ci}_${ti}`]||{};return <div key={t.id} style={{borderBottom:'1px solid #e2e8f0',padding:'9px 0'}}><b>{String.fromCharCode(65+ti)}. {t.name}</b><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',marginTop:6}}><label style={{flex:'1 1 110px'}}>Student knows (%)<input type="number" min="0" max="100" style={field} defaultValue={value.percent??0} disabled={!canUpdate(selectedSubject)} onBlur={e=>{const n=pct(e.target.value);if(n!==pct(value.percent))saveTopic(selectedSubject,{...t,id:`${ci}_${ti}`},{percent:n,date,period});}}/></label><label style={{flex:'1 1 130px'}}>Status<select style={field} value={value.status||'Not Assessed'} disabled={!canUpdate(selectedSubject)} onChange={e=>saveTopic(selectedSubject,{...t,id:`${ci}_${ti}`},{status:e.target.value,date,period})}><option>Not Assessed</option><option>Understood</option><option>Needs Revision</option><option>Not Understood</option></select></label><span style={{color:color(value.percent||0),fontWeight:700}}>{band(value.percent||0)}</span></div>{value.updatedByName&&<small>Updated by {value.updatedByName} · {value.date||date}</small>}</div>})}</div>}</div>)}
-    <h4>Remarks</h4><div style={{display:'flex',gap:8,flexWrap:'wrap'}}><input style={{...field,flex:1,minWidth:180}} placeholder="Add remark..." value={remarks} onChange={e=>setRemarks(e.target.value)}/><button style={btn} onClick={()=>saveRemark(selectedSubject,remarks,isAdmin?'admin':'teacher')}>Add Remark</button></div>{(currentEntry?.remarks||[]).map(r=><div key={r.id} style={{padding:8,borderBottom:'1px solid #e2e8f0'}}><b>{r.kind==='admin'?'School Admin':'Teacher'}:</b> {r.text}<small style={{display:'block',color:'#64748b'}}>{r.byName} · {r.date}</small>{isAdmin&&<button style={danger} onClick={()=>removeRemark(selectedSubject,currentEntry,r)}>Delete</button>}</div>)}
+    <h4>Remarks</h4><div style={{display:'flex',gap:8,flexWrap:'wrap'}}><input style={{...field,flex:1,minWidth:180}} placeholder="Add remark..." value={remarks} onChange={e=>setRemarks(e.target.value)}/><button style={btn} onClick={()=>saveRemark(selectedSubject,remarks,isAdmin?'admin':'teacher')}>Add Remark</button></div>{currentRemarks.map(r=><div key={r.id} style={{padding:8,borderBottom:'1px solid #e2e8f0'}}><b>{r.kind==='admin'?'School Admin':'Teacher'}:</b> {r.text}<small style={{display:'block',color:'#64748b'}}>{r.byName} · {r.date}</small>{isAdmin&&<button style={danger} onClick={()=>removeRemark(r)}>Delete</button>}</div>)}
    </div>}
   </div>}
   <div style={{...card,marginTop:12}}><h3>Update Period & Date</h3><div style={{display:'flex',gap:8,flexWrap:'wrap'}}><select style={{...field,maxWidth:180}} value={period} onChange={e=>setPeriod(e.target.value)}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option><option value="custom">Custom</option></select><input type="date" style={{...field,maxWidth:180}} value={date} onChange={e=>setDate(e.target.value)}/></div><small style={{color:'#64748b'}}>Every update stores user, date and timestamp. Previous topic progress remains available in Firestore history only when saved as a separate dated record; current topic value is latest.</small></div>
