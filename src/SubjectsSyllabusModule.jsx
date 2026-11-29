@@ -1,8 +1,8 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  addDoc, collection, deleteDoc, doc, onSnapshot, query, serverTimestamp,
-  updateDoc, where
+  addDoc, collection, deleteDoc, doc, getDocs, onSnapshot, query, serverTimestamp,
+  updateDoc, where, writeBatch
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { CLASS_OPTIONS, getClassLabel, getClassOptionsWithLegacy } from './classSystem';
@@ -98,13 +98,36 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
   }
   setBusy(true);setError('');
   try{
+   let syncedPlans=0;
    for(const row of rows){
     const selectedTeachers=teachers.filter(t=>(row.teacherIds||[]).includes(t.id));
     const payload={schoolId,schoolName:schoolName||'',sessionId,sessionName:currentSession?.name||'',className:row.className,subjectName:row.subjectName.trim(),subjectCode:(row.subjectCode||'').trim(),type:row.type||'Theory',compulsory:row.compulsory||'Compulsory',teacherIds:selectedTeachers.map(t=>t.id),teacherNames:selectedTeachers.map(t=>t.name),status:'Active',updatedAt:serverTimestamp()};
-    if(editingSubject)await updateDoc(doc(db,'schoolSubjects',editingSubject),payload);
-    else await addDoc(collection(db,'schoolSubjects'),{...payload,createdAt:serverTimestamp(),createdBy:profile?.uid||''});
+    if(editingSubject){
+     // Keep existing syllabus plans linked to the same assigned teachers.
+     // Older plans may have an empty/stale teacherIds array even when the
+     // schoolSubjects record already has the correct teacher assignment.
+     // Update only teacherIds + updatedAt; chapters/topics/history remain intact.
+     const planSnap=await getDocs(query(
+      collection(db,'syllabusPlans'),
+      where('schoolId','==',schoolId),
+      where('sessionId','==',sessionId)
+     ));
+     const matchingPlans=planSnap.docs.filter(planDoc=>planDoc.data().subjectId===editingSubject);
+     const batch=writeBatch(db);
+     batch.update(doc(db,'schoolSubjects',editingSubject),payload);
+     matchingPlans.forEach(planDoc=>{
+      batch.update(doc(db,'syllabusPlans',planDoc.id),{
+       teacherIds:payload.teacherIds,
+       updatedAt:serverTimestamp()
+      });
+     });
+     await batch.commit();
+     syncedPlans+=matchingPlans.length;
+    }else{
+     await addDoc(collection(db,'schoolSubjects'),{...payload,createdAt:serverTimestamp(),createdBy:profile?.uid||''});
+    }
    }
-   setShowSubjectForm(false);setNotice(editingSubject?'Subject updated successfully.':`${rows.length} subject(s) saved successfully.`);
+   setShowSubjectForm(false);setNotice(editingSubject?`Subject updated. Teacher assignment synced to ${syncedPlans} existing syllabus plan(s); chapters and topics were preserved.`:`${rows.length} subject(s) saved successfully.`);
   }catch(e){setError(errText(e));}finally{setBusy(false);}
  };
  const disableSubject=async s=>{if(!isAdmin||!window.confirm(`Disable ${s.subjectName}? Existing syllabus history will remain.`))return;try{await updateDoc(doc(db,'schoolSubjects',s.id),{status:'Disabled',updatedAt:serverTimestamp()});setNotice('Subject disabled. Existing syllabus is preserved.');}catch(e){setError(errText(e));}};
