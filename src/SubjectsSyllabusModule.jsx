@@ -65,37 +65,49 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
   return ()=>unsubscribe();
  },[schoolId,sessionId,isTeacher,(assignedClasses||[]).join('|'),profile?.teacherId]);
 
- // Syllabus plans are loaded through the subject assignments, not through the
- // duplicated teacherIds array on old syllabus documents. This fixes legacy
- // plans whose teacherIds were never synchronized when the subject was assigned.
- useEffect(()=>{
-  if(!schoolId||!sessionId){setPlans([]);return;}
-  if(isTeacher){
-   const ids=[...new Set(subjects
-    .filter(s=>s.schoolId===schoolId&&s.sessionId===sessionId&&s.status!=='Disabled'
-      &&(s.teacherIds||[]).includes(profile?.teacherId||''))
-    .map(s=>s.id).filter(Boolean))];
-   if(!ids.length){setPlans([]);return;}
-   const chunks=[];
-   for(let i=0;i<ids.length;i+=30)chunks.push(ids.slice(i,i+30));
-   const latest=new Map();
-   const unsubscribers=chunks.map(chunk=>onSnapshot(
-    query(collection(db,'syllabusPlans'),where('schoolId','==',schoolId),where('sessionId','==',sessionId),where('subjectId','in',chunk)),
-    snap=>{
-     // Merge each live query result so one chunk cannot erase another chunk.
-     const activeIds=new Set(snap.docs.map(d=>d.id));
-     for(const [id] of latest)if(!activeIds.has(id)&&chunk.some(subjectId=>latest.get(id)?.subjectId===subjectId))latest.delete(id);
-     snap.docs.forEach(d=>latest.set(d.id,{id:d.id,...d.data()}));
-     setPlans([...latest.values()]);
-     setError('');
-    },
-    e=>setError(errText(e))
-   ));
-   return ()=>unsubscribers.forEach(unsub=>unsub());
-  }
-  const qp=query(collection(db,'syllabusPlans'),where('schoolId','==',schoolId),where('sessionId','==',sessionId));
-  return onSnapshot(qp,snap=>setPlans(snap.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(errText(e)));
- },[schoolId,sessionId,isTeacher,profile?.teacherId,subjects]);
+  // Load plans only for the teacher's assigned subjects. Every query includes
+  // className IN the teacher's assigned classes, so Firestore Rules can prove
+  // the class restriction before returning syllabus documents. subjectId is
+  // also constrained to one assigned subject per listener. Chapter/topic data
+  // is read-only here and is never rewritten by this loading effect.
+  useEffect(()=>{
+   if(!schoolId||!sessionId){setPlans([]);return;}
+   if(isTeacher){
+    const classList=[...new Set((assignedClasses||[]).filter(Boolean))].slice(0,30);
+    const assignedSubjects=subjects.filter(s=>
+     s.schoolId===schoolId
+     &&s.sessionId===sessionId
+     &&(s.status||'Active')!=='Disabled'
+     &&classList.includes(s.className)
+     &&(s.teacherIds||[]).includes(profile?.teacherId||'')
+     &&!!s.id
+    );
+    if(!classList.length||!assignedSubjects.length){setPlans([]);return;}
+    const latest=new Map();
+    const unsubscribers=assignedSubjects.map(subject=>onSnapshot(
+     query(
+      collection(db,'syllabusPlans'),
+      where('schoolId','==',schoolId),
+      where('sessionId','==',sessionId),
+      where('className','in',classList),
+      where('subjectId','==',subject.id)
+     ),
+     snap=>{
+      // Keep only the current snapshot for this subject; preserve other subjects.
+      for(const [id,plan] of latest){
+       if(plan.subjectId===subject.id)latest.delete(id);
+      }
+      snap.docs.forEach(d=>latest.set(d.id,{id:d.id,...d.data()}));
+      setPlans([...latest.values()]);
+      setError('');
+     },
+     e=>setError(errText(e))
+    ));
+    return ()=>unsubscribers.forEach(unsub=>unsub());
+   }
+   const qp=query(collection(db,'syllabusPlans'),where('schoolId','==',schoolId),where('sessionId','==',sessionId));
+   return onSnapshot(qp,snap=>setPlans(snap.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(errText(e)));
+  },[schoolId,sessionId,isTeacher,profile?.teacherId,(assignedClasses||[]).join('|'),subjects]);
 
  const currentSession=sessions.find(s=>s.id===sessionId);
  const activeClasses=useMemo(()=>{
