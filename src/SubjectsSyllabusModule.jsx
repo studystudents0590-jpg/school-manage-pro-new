@@ -102,32 +102,72 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
    for(const row of rows){
     const selectedTeachers=teachers.filter(t=>(row.teacherIds||[]).includes(t.id));
     const payload={schoolId,schoolName:schoolName||'',sessionId,sessionName:currentSession?.name||'',className:row.className,subjectName:row.subjectName.trim(),subjectCode:(row.subjectCode||'').trim(),type:row.type||'Theory',compulsory:row.compulsory||'Compulsory',teacherIds:selectedTeachers.map(t=>t.id),teacherNames:selectedTeachers.map(t=>t.name),status:'Active',updatedAt:serverTimestamp()};
+    let subjectDocId=editingSubject;
     if(editingSubject){
-     // Keep existing syllabus plans linked to the same assigned teachers.
-     // Older plans may have an empty/stale teacherIds array even when the
-     // schoolSubjects record already has the correct teacher assignment.
-     // Update only teacherIds + updatedAt; chapters/topics/history remain intact.
+     // Update the subject and reconcile BOTH current and legacy syllabus-plan
+     // links. Older plans in some schools may be missing subjectId or may have
+     // stale teacherIds. Match legacy plans by school + session + class + name.
      const planSnap=await getDocs(query(
       collection(db,'syllabusPlans'),
       where('schoolId','==',schoolId),
       where('sessionId','==',sessionId)
      ));
-     const matchingPlans=planSnap.docs.filter(planDoc=>planDoc.data().subjectId===editingSubject);
+     const normalizedName=payload.subjectName.trim().toLocaleLowerCase();
+     const matchingPlans=planSnap.docs.filter(planDoc=>{
+      const plan=planDoc.data();
+      const byId=plan.subjectId===editingSubject;
+      const byLegacyName=plan.className===payload.className
+       &&String(plan.subjectName||'').trim().toLocaleLowerCase()===normalizedName;
+      return byId||byLegacyName;
+     });
      const batch=writeBatch(db);
      batch.update(doc(db,'schoolSubjects',editingSubject),payload);
      matchingPlans.forEach(planDoc=>{
+      // Deliberately do not write `chapters`: chapter/topic content and
+      // completion history remain byte-for-byte untouched.
       batch.update(doc(db,'syllabusPlans',planDoc.id),{
+       subjectId:editingSubject,
+       className:payload.className,
+       subjectName:payload.subjectName,
        teacherIds:payload.teacherIds,
+       teacherNames:payload.teacherNames,
        updatedAt:serverTimestamp()
       });
      });
      await batch.commit();
      syncedPlans+=matchingPlans.length;
     }else{
-     await addDoc(collection(db,'schoolSubjects'),{...payload,createdAt:serverTimestamp(),createdBy:profile?.uid||''});
+     const created=await addDoc(collection(db,'schoolSubjects'),{...payload,createdAt:serverTimestamp(),createdBy:profile?.uid||''});
+     subjectDocId=created.id;
+     // If a school already has a legacy syllabus plan for this class/subject,
+     // connect it to the newly saved subject without replacing its chapters.
+     const planSnap=await getDocs(query(
+      collection(db,'syllabusPlans'),
+      where('schoolId','==',schoolId),
+      where('sessionId','==',sessionId)
+     ));
+     const normalizedName=payload.subjectName.trim().toLocaleLowerCase();
+     const matchingPlans=planSnap.docs.filter(planDoc=>{
+      const plan=planDoc.data();
+      return plan.className===payload.className
+       &&String(plan.subjectName||'').trim().toLocaleLowerCase()===normalizedName;
+     });
+     if(matchingPlans.length){
+      const batch=writeBatch(db);
+      matchingPlans.forEach(planDoc=>batch.update(doc(db,'syllabusPlans',planDoc.id),{
+       subjectId:subjectDocId,
+       className:payload.className,
+       subjectName:payload.subjectName,
+       teacherIds:payload.teacherIds,
+       teacherNames:payload.teacherNames,
+       updatedAt:serverTimestamp()
+      }));
+      await batch.commit();
+      syncedPlans+=matchingPlans.length;
+     }
     }
    }
-   setShowSubjectForm(false);setNotice(editingSubject?`Subject updated. Teacher assignment synced to ${syncedPlans} existing syllabus plan(s); chapters and topics were preserved.`:`${rows.length} subject(s) saved successfully.`);
+   setShowSubjectForm(false);setNotice(editingSubject?`Subject updated. Teacher assignment and legacy syllabus links synced to ${syncedPlans} plan(s); chapters, topics and completion history were preserved.`:`${rows.length} subject(s) saved successfully. Existing matching syllabus plans linked: ${syncedPlans}.`);
   }catch(e){setError(errText(e));}finally{setBusy(false);}
  };
  const disableSubject=async s=>{if(!isAdmin||!window.confirm(`Disable ${s.subjectName}? Existing syllabus history will remain.`))return;try{await updateDoc(doc(db,'schoolSubjects',s.id),{status:'Disabled',updatedAt:serverTimestamp()});setNotice('Subject disabled. Existing syllabus is preserved.');}catch(e){setError(errText(e));}};
