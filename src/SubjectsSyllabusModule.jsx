@@ -52,16 +52,50 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
   const classList=isTeacher?assignedClasses.filter(Boolean).slice(0,30):[];
   if(isTeacher && !classList.length){setSubjects([]);setPlans([]);return;}
   const base=[where('schoolId','==',schoolId),where('sessionId','==',sessionId)];
+  const teacherId=profile?.teacherId||'';
+  if(isTeacher && !teacherId){setSubjects([]);setPlans([]);setError('Teacher profile mein Teacher ID nahi mili. School Admin se login link check karwayein.');return;}
   const qs=isTeacher
-   ?query(collection(db,'schoolSubjects'),...base,where('className','in',classList),where('teacherIds','array-contains',profile?.teacherId||''))
+   ?query(collection(db,'schoolSubjects'),...base,where('className','in',classList),where('teacherIds','array-contains',teacherId))
    :query(collection(db,'schoolSubjects'),...base);
-  const qp=isTeacher
-   ?query(collection(db,'syllabusPlans'),...base,where('className','in',classList),where('teacherIds','array-contains',profile?.teacherId||''))
-   :query(collection(db,'syllabusPlans'),...base);
-  const u1=onSnapshot(qs,s=>setSubjects(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(errText(e)));
-  const u2=onSnapshot(qp,s=>setPlans(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(errText(e)));
-  return ()=>{u1();u2();};
- },[schoolId,sessionId,isTeacher,(assignedClasses||[]).join('|')]);
+  const unsubscribe=onSnapshot(qs,snap=>{
+   const next=snap.docs.map(d=>({id:d.id,...d.data()}));
+   setSubjects(next);
+   if(!isTeacher){setError('');}
+  },e=>setError(errText(e)));
+  return ()=>unsubscribe();
+ },[schoolId,sessionId,isTeacher,(assignedClasses||[]).join('|'),profile?.teacherId]);
+
+ // Syllabus plans are loaded through the subject assignments, not through the
+ // duplicated teacherIds array on old syllabus documents. This fixes legacy
+ // plans whose teacherIds were never synchronized when the subject was assigned.
+ useEffect(()=>{
+  if(!schoolId||!sessionId){setPlans([]);return;}
+  if(isTeacher){
+   const ids=[...new Set(subjects
+    .filter(s=>s.schoolId===schoolId&&s.sessionId===sessionId&&s.status!=='Disabled'
+      &&(s.teacherIds||[]).includes(profile?.teacherId||''))
+    .map(s=>s.id).filter(Boolean))];
+   if(!ids.length){setPlans([]);return;}
+   const chunks=[];
+   for(let i=0;i<ids.length;i+=30)chunks.push(ids.slice(i,i+30));
+   const latest=new Map();
+   const unsubscribers=chunks.map(chunk=>onSnapshot(
+    query(collection(db,'syllabusPlans'),where('schoolId','==',schoolId),where('sessionId','==',sessionId),where('subjectId','in',chunk)),
+    snap=>{
+     // Merge each live query result so one chunk cannot erase another chunk.
+     const activeIds=new Set(snap.docs.map(d=>d.id));
+     for(const [id] of latest)if(!activeIds.has(id)&&chunk.some(subjectId=>latest.get(id)?.subjectId===subjectId))latest.delete(id);
+     snap.docs.forEach(d=>latest.set(d.id,{id:d.id,...d.data()}));
+     setPlans([...latest.values()]);
+     setError('');
+    },
+    e=>setError(errText(e))
+   ));
+   return ()=>unsubscribers.forEach(unsub=>unsub());
+  }
+  const qp=query(collection(db,'syllabusPlans'),where('schoolId','==',schoolId),where('sessionId','==',sessionId));
+  return onSnapshot(qp,snap=>setPlans(snap.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(errText(e)));
+ },[schoolId,sessionId,isTeacher,profile?.teacherId,subjects]);
 
  const currentSession=sessions.find(s=>s.id===sessionId);
  const activeClasses=useMemo(()=>{
@@ -69,7 +103,7 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
   const sourceValues=isTeacher?assignedClasses:[...CLASS_OPTIONS.map(item=>item.value),...sessionClasses.map(c=>c.className)];
   return getClassOptionsWithLegacy(sourceValues).map((item,index)=>({id:`common-${index}`,className:item.value,label:item.label,status:'Active'}));
  },[classes,sessionId,isTeacher,assignedClasses]);
- const visibleSubjects=useMemo(()=>subjects.filter(s=>s.sessionId===sessionId&&s.className===className&&(s.status||'Active')!=='Disabled').filter(s=>!isTeacher||((s.teacherIds||[]).includes(profile?.teacherId)||assignedSubjects.includes(s.subjectName))),[subjects,sessionId,className,isTeacher,assignedSubjects,profile?.teacherId]);
+ const visibleSubjects=useMemo(()=>subjects.filter(s=>s.sessionId===sessionId&&s.className===className&&(s.status||'Active')!=='Disabled').filter(s=>!isTeacher||(s.teacherIds||[]).includes(profile?.teacherId||'')),[subjects,sessionId,className,isTeacher,profile?.teacherId]);
  const selectedSubject=visibleSubjects.find(s=>s.id===subjectId)||visibleSubjects[0]||null;
  const selectedPlan=selectedSubject?plans.find(x=>x.subjectId===selectedSubject.id&&x.className===className&&x.sessionId===sessionId):null;
  const chapters=selectedPlan?.chapters||[];
