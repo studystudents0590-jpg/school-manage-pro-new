@@ -54,9 +54,12 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
   const base=[];
   const teacherId=profile?.teacherId||'';
   if(isTeacher && !teacherId){setSubjects([]);setPlans([]);setError('Teacher profile mein Teacher ID nahi mili. School Admin se login link check karwayein.');return;}
+  // Firestore Rules require school-scoped reads. An unfiltered admin query
+  // is rejected because Rules are not client-side filters; keep the schoolId
+  // constraint for BOTH admin and teacher listeners.
   const qs=isTeacher
    ?query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('teacherIds','array-contains',teacherId))
-   :query(collection(db,'schoolSubjects'),...base);
+   :query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId));
   const unsubscribe=onSnapshot(qs,snap=>{
    const next=snap.docs.map(d=>({id:d.id,...d.data()}));
    setSubjects(next);
