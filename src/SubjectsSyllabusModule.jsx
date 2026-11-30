@@ -4,7 +4,7 @@ import {
   addDoc, collection, deleteDoc, doc, getDocs, onSnapshot, query, serverTimestamp,
   updateDoc, where, writeBatch
 } from 'firebase/firestore';
-import { db } from './firebase';
+import { auth, db } from './firebase';
 import { CLASS_OPTIONS, getClassLabel, getClassOptionsWithLegacy } from './classSystem';
 
 const box={background:'#fff',border:'1px solid #e2e8f0',borderRadius:12,padding:16,marginBottom:14};
@@ -51,11 +51,11 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
   if(!schoolId||!sessionId){setSubjects([]);setPlans([]);return;}
   const classList=isTeacher?assignedClasses.filter(Boolean).slice(0,30):[];
   if(isTeacher && !classList.length){setSubjects([]);setPlans([]);return;}
-  const base=[where('schoolId','==',schoolId),where('sessionId','==',sessionId)];
+  const base=[];
   const teacherId=profile?.teacherId||'';
   if(isTeacher && !teacherId){setSubjects([]);setPlans([]);setError('Teacher profile mein Teacher ID nahi mili. School Admin se login link check karwayein.');return;}
   const qs=isTeacher
-   ?query(collection(db,'schoolSubjects'),...base,where('className','in',classList),where('teacherIds','array-contains',teacherId))
+   ?query(collection(db,'schoolSubjects'),where('teacherAuthUids','array-contains',auth.currentUser?.uid||''))
    :query(collection(db,'schoolSubjects'),...base);
   const unsubscribe=onSnapshot(qs,snap=>{
    const next=snap.docs.map(d=>({id:d.id,...d.data()}));
@@ -73,7 +73,7 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
   if(isTeacher){
    const ids=[...new Set(subjects
     .filter(s=>s.schoolId===schoolId&&s.sessionId===sessionId&&s.status!=='Disabled'
-      &&(s.teacherIds||[]).includes(profile?.teacherId||''))
+      &&(s.teacherAuthUids||[]).includes(auth.currentUser?.uid||''))
     .map(s=>s.id).filter(Boolean))];
    if(!ids.length){setPlans([]);return;}
    // Query each assigned subject using every field required by the
@@ -82,14 +82,10 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
    const assigned=subjects.filter(s=>ids.includes(s.id));
    const unsubscribers=assigned.map(subject=>onSnapshot(
     query(collection(db,'syllabusPlans'),
-     where('schoolId','==',schoolId),
-     where('sessionId','==',sessionId),
-     where('className','==',subject.className),
-     where('subjectId','==',subject.id),
-     where('teacherIds','array-contains',profile?.teacherId||'')),
+     where('teacherAuthUids','array-contains',auth.currentUser?.uid||'')),
     snap=>{
      for(const [id,plan] of latest){if(plan.subjectId===subject.id&&!snap.docs.some(d=>d.id===id))latest.delete(id);}
-     snap.docs.forEach(d=>latest.set(d.id,{id:d.id,...d.data()}));
+     snap.docs.forEach(d=>{const plan={id:d.id,...d.data()};if(plan.sessionId===sessionId&&ids.includes(plan.subjectId))latest.set(d.id,plan);});
      setPlans([...latest.values()]);
      setError('');
     },
@@ -139,7 +135,7 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
    let syncedPlans=0;
    for(const row of rows){
     const selectedTeachers=teachers.filter(t=>(row.teacherIds||[]).includes(t.id));
-    const payload={schoolId,schoolName:schoolName||'',sessionId,sessionName:currentSession?.name||'',className:row.className,subjectName:row.subjectName.trim(),subjectCode:(row.subjectCode||'').trim(),type:row.type||'Theory',compulsory:row.compulsory||'Compulsory',teacherIds:selectedTeachers.map(t=>t.id),teacherNames:selectedTeachers.map(t=>t.name),status:'Active',updatedAt:serverTimestamp()};
+    const payload={schoolId,schoolName:schoolName||'',sessionId,sessionName:currentSession?.name||'',className:row.className,subjectName:row.subjectName.trim(),subjectCode:(row.subjectCode||'').trim(),type:row.type||'Theory',compulsory:row.compulsory||'Compulsory',teacherIds:selectedTeachers.map(t=>t.id),teacherNames:selectedTeachers.map(t=>t.name),teacherAuthUids:selectedTeachers.map(t=>t.teacherAuthUid).filter(Boolean),status:'Active',updatedAt:serverTimestamp()};
     let subjectDocId=editingSubject;
     if(editingSubject){
      // Update the subject and reconcile BOTH current and legacy syllabus-plan
@@ -169,6 +165,7 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
        subjectName:payload.subjectName,
        teacherIds:payload.teacherIds,
        teacherNames:payload.teacherNames,
+       teacherAuthUids:payload.teacherAuthUids,
        updatedAt:serverTimestamp()
       });
      });
@@ -198,6 +195,7 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
        subjectName:payload.subjectName,
        teacherIds:payload.teacherIds,
        teacherNames:payload.teacherNames,
+       teacherAuthUids:payload.teacherAuthUids,
        updatedAt:serverTimestamp()
       }));
       await batch.commit();
@@ -212,7 +210,7 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
  const savePlan=async nextChapters=>{
   if(!selectedSubject||!schoolId||!sessionId)return;
   const existing=plans.find(x=>x.subjectId===selectedSubject.id&&x.className===className&&x.sessionId===sessionId);
-  const payload={schoolId,schoolName:schoolName||'',sessionId,sessionName:currentSession?.name||'',className,subjectId:selectedSubject.id,subjectName:selectedSubject.subjectName,teacherIds:selectedSubject.teacherIds||[],chapters:nextChapters,updatedAt:serverTimestamp(),updatedBy:profile?.teacherId||profile?.uid||''};
+  const payload={schoolId,schoolName:schoolName||'',sessionId,sessionName:currentSession?.name||'',className,subjectId:selectedSubject.id,subjectName:selectedSubject.subjectName,teacherIds:selectedSubject.teacherIds||[],teacherAuthUids:selectedSubject.teacherAuthUids||[],chapters:nextChapters,updatedAt:serverTimestamp(),updatedBy:profile?.teacherId||profile?.uid||''};
   if(existing)await updateDoc(doc(db,'syllabusPlans',existing.id),payload);
   else await addDoc(collection(db,'syllabusPlans'),{...payload,createdAt:serverTimestamp(),createdBy:profile?.teacherId||profile?.uid||''});
  };
