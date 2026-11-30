@@ -20,16 +20,19 @@ async function syncTeacherSyllabusLinks({db,schoolId,teacherId,teacherName,class
  const matching=subjectSnap.docs.filter(d=>{const s=d.data();return classSet.has(String(s.className||'').trim())&&subjectSet.has(String(s.subjectName||'').trim().toLocaleLowerCase())&&(s.status||'Active')!=='Disabled';});
  if(!matching.length)return {subjects:0,plans:0};
  const planSnap=await getDocs(query(collection(db,'syllabusPlans'),where('schoolId','==',schoolId)));
+ const teacherSnap=await getDocs(query(collection(db,'teachers'),where('schoolId','==',schoolId)));
+ const teacherAuthUids=teacherSnap.docs.filter(d=>d.id===teacherId).map(d=>d.data().teacherAuthUid).filter(Boolean);
  const ops=[];
  for(const sd of matching){
   const s=sd.data();
   const teacherIds=[...new Set([...(Array.isArray(s.teacherIds)?s.teacherIds:[]),teacherId])];
   const teacherNames=[...new Set([...(Array.isArray(s.teacherNames)?s.teacherNames:[]),teacherName])];
-  ops.push({ref:sd.ref,data:{teacherIds,teacherNames}});
+  const teacherAuthUidsForSubject=[...new Set([...(Array.isArray(s.teacherAuthUids)?s.teacherAuthUids:[]),...teacherAuthUids])];
+  ops.push({ref:sd.ref,data:{teacherIds,teacherNames,teacherAuthUids:teacherAuthUidsForSubject}});
   planSnap.docs.forEach(pd=>{
    const p=pd.data();
    const samePlan=p.subjectId===sd.id||(p.className===s.className&&p.sessionId===s.sessionId&&String(p.subjectName||'').trim().toLocaleLowerCase()===String(s.subjectName||'').trim().toLocaleLowerCase());
-   if(samePlan)ops.push({ref:pd.ref,data:{subjectId:sd.id,className:s.className,subjectName:s.subjectName,teacherIds,teacherNames}});
+   if(samePlan)ops.push({ref:pd.ref,data:{subjectId:sd.id,className:s.className,subjectName:s.subjectName,teacherIds,teacherNames,teacherAuthUids:teacherAuthUidsForSubject}});
   });
  }
  for(let i=0;i<ops.length;i+=450){const batch=writeBatch(db);ops.slice(i,i+450).forEach(op=>batch.update(op.ref,{...op.data,updatedAt:serverTimestamp()}));await batch.commit();}
