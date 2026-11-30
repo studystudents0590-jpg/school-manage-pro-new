@@ -76,24 +76,19 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
       &&(s.teacherIds||[]).includes(profile?.teacherId||''))
     .map(s=>s.id).filter(Boolean))];
    if(!ids.length){setPlans([]);return;}
-   // Query each assigned subject separately. The Firestore Rules require
-   // schoolId, sessionId, className and the linked subjectId to be provable
-   // from the query constraints. Equality filters avoid broad reads and
-   // avoid combining multiple `in` filters.
+   // Query each assigned subject using every field required by the
+   // teacher syllabus read rule, including teacherIds membership.
    const latest=new Map();
-   const subjectDocs=subjects.filter(s=>ids.includes(s.id));
-   const unsubscribers=subjectDocs.map(subject=>onSnapshot(
-    query(
-     collection(db,'syllabusPlans'),
+   const assigned=subjects.filter(s=>ids.includes(s.id));
+   const unsubscribers=assigned.map(subject=>onSnapshot(
+    query(collection(db,'syllabusPlans'),
      where('schoolId','==',schoolId),
      where('sessionId','==',sessionId),
      where('className','==',subject.className),
-     where('subjectId','==',subject.id)
-    ),
+     where('subjectId','==',subject.id),
+     where('teacherIds','array-contains',profile?.teacherId||'')),
     snap=>{
-     for(const [id,plan] of latest){
-      if(plan.subjectId===subject.id&&!snap.docs.some(d=>d.id===id))latest.delete(id);
-     }
+     for(const [id,plan] of latest){if(plan.subjectId===subject.id&&!snap.docs.some(d=>d.id===id))latest.delete(id);}
      snap.docs.forEach(d=>latest.set(d.id,{id:d.id,...d.data()}));
      setPlans([...latest.values()]);
      setError('');
