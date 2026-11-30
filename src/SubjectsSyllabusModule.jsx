@@ -12,7 +12,7 @@ const field={width:'100%',padding:10,border:'1px solid #cbd5e1',borderRadius:8,b
 const btn={background:'#2457d6',color:'#fff',border:0,borderRadius:8,padding:'10px 14px',fontWeight:700,cursor:'pointer'};
 const soft={background:'#eef2ff',color:'#1e40af',border:0,borderRadius:8,padding:'9px 12px',fontWeight:600,cursor:'pointer'};
 const danger={background:'#fee2e2',color:'#b91c1c',border:0,borderRadius:8,padding:'9px 12px',fontWeight:600,cursor:'pointer'};
-const errText=e=>e?.code==='permission-denied'?'Firebase Rules ne is action ko allow nahi kiya. Rules update aur permission settings check karein.':e?.message||'Something went wrong.';
+const errText=e=>e?.message||e?.code||'Something went wrong.';
 const blankSubject={className:'',subjectName:'',subjectCode:'',type:'Theory',compulsory:'Compulsory',teacherIds:[],teacherNames:[]};
 const blankChapter=()=>({title:'',topics:'',objective:'',status:'Pending'});
 const perms=['View','Create','Edit','Delete'];
@@ -41,9 +41,9 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
   setLoading(true);setError('');
   const qS=query(collection(db,'academicSessions'),where('schoolId','==',schoolId));
   const qC=isTeacher?null:query(collection(db,'schoolClasses'),where('schoolId','==',schoolId));
-  const unS=onSnapshot(qS,s=>{const rows=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.status==='Active'?-1:1)-(b.status==='Active'?-1:1));setSessions(rows);setSessionId(old=>old||rows.find(x=>x.status==='Active')?.id||rows[0]?.id||'');setLoading(false);},e=>{setError(errText(e));setLoading(false);});
-  const unC=qC?onSnapshot(qC,s=>{const rows=s.docs.map(d=>({id:d.id,...d.data()}));setClasses(rows);setClassName(old=>old||rows.find(x=>x.status==='Active')?.className||rows[0]?.className||'');},e=>setError(errText(e))):()=>{setClasses(assignedClasses.map((name,i)=>({id:`assigned-${i}`,className:name,status:'Active'})));setClassName(old=>old||assignedClasses[0]||'');};
-  const unT=isAdmin?onSnapshot(query(collection(db,'teachers'),where('schoolId','==',schoolId)),s=>setTeachers(s.docs.map(d=>({id:d.id,...d.data()})).filter(t=>t.status==='Active')),e=>setError(errText(e))):()=>{};
+  const unS=onSnapshot(qS,s=>{const rows=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.status==='Active'?-1:1)-(b.status==='Active'?-1:1));setSessions(rows);setSessionId(old=>old||rows.find(x=>x.status==='Active')?.id||rows[0]?.id||'');setLoading(false);},e=>{setError(`Academic sessions: ${errText(e)}`);setLoading(false);});
+  const unC=qC?onSnapshot(qC,s=>{const rows=s.docs.map(d=>({id:d.id,...d.data()}));setClasses(rows);setClassName(old=>old||rows.find(x=>x.status==='Active')?.className||rows[0]?.className||'');},e=>setError(`School classes: ${errText(e)}`)):()=>{setClasses(assignedClasses.map((name,i)=>({id:`assigned-${i}`,className:name,status:'Active'})));setClassName(old=>old||assignedClasses[0]||'');};
+  const unT=isAdmin?onSnapshot(query(collection(db,'teachers'),where('schoolId','==',schoolId)),s=>setTeachers(s.docs.map(d=>({id:d.id,...d.data()})).filter(t=>t.status==='Active')),e=>setError(`Teachers list: ${errText(e)}`)):()=>{};
   return ()=>{unS();unC();unT();};
  },[schoolId,isTeacher,(assignedClasses||[]).join('|')]);
 
@@ -55,46 +55,39 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
   const teacherId=profile?.teacherId||'';
   if(isTeacher && !teacherId){setSubjects([]);setPlans([]);setError('Teacher profile mein Teacher ID nahi mili. School Admin se login link check karwayein.');return;}
   const qs=isTeacher
-   ?query(collection(db,'schoolSubjects'),where('teacherAuthUids','array-contains',auth.currentUser?.uid||''))
+   ?query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('teacherIds','array-contains',teacherId))
    :query(collection(db,'schoolSubjects'),...base);
   const unsubscribe=onSnapshot(qs,snap=>{
    const next=snap.docs.map(d=>({id:d.id,...d.data()}));
    setSubjects(next);
    if(!isTeacher){setError('');}
-  },e=>setError(errText(e)));
+  },e=>setError(`Subject assignment query: ${errText(e)}`));
   return ()=>unsubscribe();
  },[schoolId,sessionId,isTeacher,(assignedClasses||[]).join('|'),profile?.teacherId]);
 
- // Syllabus plans are loaded through the subject assignments, not through the
- // duplicated teacherIds array on old syllabus documents. This fixes legacy
- // plans whose teacherIds were never synchronized when the subject was assigned.
+ // Teacher reads only syllabus plans assigned to their Teacher record ID.
+ // Query constraints match teacherCanReadAssignedSyllabusRecord in Firestore Rules.
  useEffect(()=>{
   if(!schoolId||!sessionId){setPlans([]);return;}
   if(isTeacher){
-   const ids=[...new Set(subjects
-    .filter(s=>s.schoolId===schoolId&&s.sessionId===sessionId&&s.status!=='Disabled'
-      &&(s.teacherAuthUids||[]).includes(auth.currentUser?.uid||''))
-    .map(s=>s.id).filter(Boolean))];
-   if(!ids.length){setPlans([]);return;}
-   // Query each assigned subject using every field required by the
-   // teacher syllabus read rule, including teacherIds membership.
-   const latest=new Map();
-   const assigned=subjects.filter(s=>ids.includes(s.id));
-   const unsubscribers=assigned.map(subject=>onSnapshot(
-    query(collection(db,'syllabusPlans'),
-     where('teacherAuthUids','array-contains',auth.currentUser?.uid||'')),
-    snap=>{
-     for(const [id,plan] of latest){if(plan.subjectId===subject.id&&!snap.docs.some(d=>d.id===id))latest.delete(id);}
-     snap.docs.forEach(d=>{const plan={id:d.id,...d.data()};if(plan.sessionId===sessionId&&ids.includes(plan.subjectId))latest.set(d.id,plan);});
-     setPlans([...latest.values()]);
-     setError('');
-    },
-    e=>setError(errText(e))
-   ));
-   return ()=>unsubscribers.forEach(unsub=>unsub());
+   const teacherId=profile?.teacherId||'';
+   const assignedSubjectIds=new Set(subjects
+    .filter(s=>s.schoolId===schoolId&&s.sessionId===sessionId&&(s.status||'Active')!=='Disabled'
+      &&(s.teacherIds||[]).includes(teacherId))
+    .map(s=>s.id));
+   if(!teacherId||!assignedSubjectIds.size){setPlans([]);return;}
+   const qp=query(collection(db,'syllabusPlans'),
+    where('schoolId','==',schoolId),
+    where('teacherIds','array-contains',teacherId));
+   return onSnapshot(qp,snap=>{
+    const rows=snap.docs.map(d=>({id:d.id,...d.data()}))
+     .filter(plan=>plan.sessionId===sessionId&&assignedSubjectIds.has(plan.subjectId));
+    setPlans(rows);
+    setError('');
+   },e=>setError(`Syllabus plans: ${errText(e)}`));
   }
   const qp=query(collection(db,'syllabusPlans'),where('schoolId','==',schoolId),where('sessionId','==',sessionId));
-  return onSnapshot(qp,snap=>setPlans(snap.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(errText(e)));
+  return onSnapshot(qp,snap=>setPlans(snap.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(`Syllabus plans query: ${errText(e)}`));
  },[schoolId,sessionId,isTeacher,profile?.teacherId,subjects]);
 
  const currentSession=sessions.find(s=>s.id===sessionId);
