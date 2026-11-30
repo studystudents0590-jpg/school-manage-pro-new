@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {addDoc, collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, updateDoc, where} from 'firebase/firestore';
+import {addDoc, collection, deleteDoc, doc, getDocs, onSnapshot, query, serverTimestamp, updateDoc, where, writeBatch} from 'firebase/firestore';
 import {sendPasswordResetEmail} from 'firebase/auth';
 import {auth, db} from './firebase';
 import {CLASS_OPTIONS, getClassLabel, getClassOptionsWithLegacy} from './classSystem';
@@ -11,6 +11,30 @@ const field={width:'100%',padding:10,border:'1px solid #cbd5e1',borderRadius:8,b
 const btn={padding:'9px 12px',border:0,borderRadius:8,cursor:'pointer',fontWeight:650,background:'#2457d6',color:'#fff'};
 const soft={...btn,background:'#eef2ff',color:'#1e40af'};
 const danger={...btn,background:'#fee2e2',color:'#b91c1c'};
+
+async function syncTeacherSyllabusLinks({db,schoolId,teacherId,teacherName,classes,subjects}){
+ const classSet=new Set(normalizeClasses(classes));
+ const subjectSet=new Set((subjects||[]).map(x=>String(x).trim().toLocaleLowerCase()).filter(Boolean));
+ if(!schoolId||!teacherId||!classSet.size||!subjectSet.size)return {subjects:0,plans:0};
+ const subjectSnap=await getDocs(query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId)));
+ const matching=subjectSnap.docs.filter(d=>{const s=d.data();return classSet.has(String(s.className||'').trim())&&subjectSet.has(String(s.subjectName||'').trim().toLocaleLowerCase())&&(s.status||'Active')!=='Disabled';});
+ if(!matching.length)return {subjects:0,plans:0};
+ const planSnap=await getDocs(query(collection(db,'syllabusPlans'),where('schoolId','==',schoolId)));
+ const ops=[];
+ for(const sd of matching){
+  const s=sd.data();
+  const teacherIds=[...new Set([...(Array.isArray(s.teacherIds)?s.teacherIds:[]),teacherId])];
+  const teacherNames=[...new Set([...(Array.isArray(s.teacherNames)?s.teacherNames:[]),teacherName])];
+  ops.push({ref:sd.ref,data:{teacherIds,teacherNames}});
+  planSnap.docs.forEach(pd=>{
+   const p=pd.data();
+   const samePlan=p.subjectId===sd.id||(p.className===s.className&&p.sessionId===s.sessionId&&String(p.subjectName||'').trim().toLocaleLowerCase()===String(s.subjectName||'').trim().toLocaleLowerCase());
+   if(samePlan)ops.push({ref:pd.ref,data:{subjectId:sd.id,className:s.className,subjectName:s.subjectName,teacherIds,teacherNames}});
+  });
+ }
+ for(let i=0;i<ops.length;i+=450){const batch=writeBatch(db);ops.slice(i,i+450).forEach(op=>batch.update(op.ref,{...op.data,updatedAt:serverTimestamp()}));await batch.commit();}
+ return {subjects:matching.length,plans:ops.length-matching.length};
+}
 export default function TeachersModule({schoolId,schoolName,profile,onBack}){
  const [rows,setRows]=useState([]),[former,setFormer]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [form,setForm]=useState(blank),[editing,setEditing]=useState(null),[showForm,setShowForm]=useState(false),[busy,setBusy]=useState(false),[search,setSearch]=useState('');
@@ -35,6 +59,7 @@ export default function TeachersModule({schoolId,schoolName,profile,onBack}){
   subjects:(Array.isArray(form.subjects)?form.subjects:String(form.subjects||'').split(',')).map(x=>String(x).trim()).filter(Boolean),
   updatedAt:serverTimestamp()
 };
+let savedTeacherId=editing;
 if(editing){
   // Send only fields that School Admin is allowed to edit.
   // Never send document id, teacherAuthUid, loginLinkedAt, createdAt or createdBy.
@@ -46,8 +71,12 @@ if(editing){
   delete editableData.schoolId;
   await updateDoc(doc(db,'teachers',editing),editableData);
 }else{
-  await addDoc(collection(db,'teachers'),{...data,status:'Active',createdAt:serverTimestamp(),createdBy:auth.currentUser?.uid||''});
-}setShowForm(false);setNotice('Teacher record saved.');}catch(e){setError(e.message||'Save failed');}finally{setBusy(false);}};
+  const created=await addDoc(collection(db,'teachers'),{...data,status:'Active',createdAt:serverTimestamp(),createdBy:auth.currentUser?.uid||''});
+  savedTeacherId=created.id;
+}
+const sync=await syncTeacherSyllabusLinks({db,schoolId,teacherId:savedTeacherId,teacherName:data.name,classes:data.classes,subjects:data.subjects});
+setShowForm(false);
+setNotice(`Teacher record saved. Automatic syllabus linking: ${sync.subjects} subject(s), ${sync.plans} existing syllabus plan(s). Chapters and topics were preserved.`);}catch(e){setError(e.message||'Save failed');}finally{setBusy(false);}};
  const savePermissions=async(t)=>{setSavingPermissions(true);setPermissionError('');try{await updateDoc(doc(db,'teachers',t.id),{permissions:permissionDraft[t.id]||t.permissions||{},permissionsUpdatedAt:serverTimestamp(),permissionsUpdatedBy:auth.currentUser?.uid||''});setNotice('Permissions updated.');setSelected(null);setExitMode('');}catch(e){setPermissionError(e.code==='permission-denied'?'Firestore Rules ne is update ko allow nahi kiya. Teacher record read ho raha hai, lekin permissions update ke liye rules mein permission chahiye.':(e.message||'Permissions save nahi hui.'));}finally{setSavingPermissions(false);}};
  const togglePermission=(id,key)=>setPermissionDraft(p=>({...p,[id]:{...(p[id]||rows.find(t=>t.id===id)?.permissions||{}),[key]:!(p[id]||rows.find(t=>t.id===id)?.permissions||{})[key]}}));
  const changeStatus=async(t,status)=>{try{await updateDoc(doc(db,'teachers',t.id),{status,updatedAt:serverTimestamp()});setNotice(`Teacher status: ${status}`);}catch(e){setError(e.message);}};
