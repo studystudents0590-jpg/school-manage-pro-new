@@ -109,11 +109,11 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
 
  useEffect(()=>{if(!visibleSubjects.length){setSubjectId('');return;}setSubjectId(old=>visibleSubjects.some(s=>s.id===old)?old:visibleSubjects[0].id);},[visibleSubjects]);
 
- const startAddSubject=()=>{setEditingSubject(null);setSubjectForm({...blankSubject,className,teacherIds:[],teacherNames:[]});setBulkSubjects([{...blankSubject,className,teacherIds:[],teacherNames:[]}]);setShowSubjectForm(true);};
+ const startAddSubject=()=>{setError('');setNotice('');setEditingSubject(null);setSubjectForm({...blankSubject,className,teacherIds:[],teacherNames:[]});setBulkSubjects([{...blankSubject,className,teacherIds:[],teacherNames:[]}]);setShowSubjectForm(true);};
  const updateBulkSubject=(index,patch)=>setBulkSubjects(rows=>rows.map((row,i)=>i===index?{...row,...patch}:row));
  const addBulkSubjectRow=()=>setBulkSubjects(rows=>[...rows,{...blankSubject,className,teacherIds:[],teacherNames:[]}]);
  const removeBulkSubjectRow=index=>setBulkSubjects(rows=>rows.length<=1?rows:rows.filter((_,i)=>i!==index));
- const startEditSubject=s=>{setEditingSubject(s.id);setSubjectForm({...blankSubject,...s,teacherIds:s.teacherIds||[],teacherNames:s.teacherNames||[]});setShowSubjectForm(true);};
+ const startEditSubject=s=>{setError('');setNotice('');setEditingSubject(s.id);setSubjectForm({...blankSubject,...s,teacherIds:s.teacherIds||[],teacherNames:s.teacherNames||[]});setShowSubjectForm(true);};
  const saveSubject=async e=>{
   e.preventDefault();if(!isAdmin||!schoolId||!sessionId)return;
   const rows=editingSubject?[subjectForm]:bulkSubjects;
@@ -129,6 +129,7 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
   setBusy(true);setError('');
   try{
    let syncedPlans=0;
+   let planSyncWarning=false;
    for(const row of rows){
     const selectedTeachers=teachers.filter(t=>(row.teacherIds||[]).includes(t.id));
     const payload={schoolId,schoolName:schoolName||'',sessionId,sessionName:currentSession?.name||'',className:row.className,subjectName:row.subjectName.trim(),subjectCode:(row.subjectCode||'').trim(),type:row.type||'Theory',compulsory:row.compulsory||'Compulsory',teacherIds:selectedTeachers.map(t=>t.id),teacherNames:selectedTeachers.map(t=>t.name),teacherAuthUids:selectedTeachers.map(t=>t.teacherAuthUid).filter(Boolean),status:'Active',updatedAt:serverTimestamp()};
@@ -137,36 +138,48 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
      // Update the subject and reconcile BOTH current and legacy syllabus-plan
      // links. Older plans in some schools may be missing subjectId or may have
      // stale teacherIds. Match legacy plans by school + session + class + name.
-     const planSnap=await getDocs(query(
-      collection(db,'syllabusPlans'),
-      where('schoolId','==',schoolId),
-      where('sessionId','==',sessionId)
-     ));
-     const normalizedName=payload.subjectName.trim().toLocaleLowerCase();
-     const matchingPlans=planSnap.docs.filter(planDoc=>{
-      const plan=planDoc.data();
-      const byId=plan.subjectId===editingSubject;
-      const byLegacyName=plan.className===payload.className
-       &&String(plan.subjectName||'').trim().toLocaleLowerCase()===normalizedName;
-      return byId||byLegacyName;
-     });
-     const batch=writeBatch(db);
-     batch.update(doc(db,'schoolSubjects',editingSubject),payload);
-     matchingPlans.forEach(planDoc=>{
-      // Deliberately do not write `chapters`: chapter/topic content and
-      // completion history remain byte-for-byte untouched.
-      batch.update(doc(db,'syllabusPlans',planDoc.id),{
-       subjectId:editingSubject,
-       className:payload.className,
-       subjectName:payload.subjectName,
-       teacherIds:payload.teacherIds,
-       teacherNames:payload.teacherNames,
-       teacherAuthUids:payload.teacherAuthUids,
-       updatedAt:serverTimestamp()
+     // Save the subject first. A legacy syllabus-plan read/update must never
+     // prevent the main subject (including re-enable + teacher assignment)
+     // from being saved.
+     await updateDoc(doc(db,'schoolSubjects',editingSubject),payload);
+
+     // Link existing syllabus plans in a separate best-effort step. Never
+     // overwrite `chapters`, topics, objectives, or completion history.
+     try{
+      const planSnap=await getDocs(query(
+       collection(db,'syllabusPlans'),
+       where('schoolId','==',schoolId),
+       where('sessionId','==',sessionId)
+      ));
+      const normalizedName=payload.subjectName.trim().toLocaleLowerCase();
+      const matchingPlans=planSnap.docs.filter(planDoc=>{
+       const plan=planDoc.data();
+       const byId=plan.subjectId===editingSubject;
+       const byLegacyName=plan.className===payload.className
+        &&String(plan.subjectName||'').trim().toLocaleLowerCase()===normalizedName;
+       return byId||byLegacyName;
       });
-     });
-     await batch.commit();
-     syncedPlans+=matchingPlans.length;
+      if(matchingPlans.length){
+       const batch=writeBatch(db);
+       matchingPlans.forEach(planDoc=>{
+        batch.update(doc(db,'syllabusPlans',planDoc.id),{
+         subjectId:editingSubject,
+         className:payload.className,
+         subjectName:payload.subjectName,
+         teacherIds:payload.teacherIds,
+         teacherNames:payload.teacherNames,
+         teacherAuthUids:payload.teacherAuthUids,
+         updatedAt:serverTimestamp()
+        });
+       });
+       await batch.commit();
+       syncedPlans+=matchingPlans.length;
+      }
+     }catch(planError){
+      planSyncWarning=true;
+      console.warn('Subject saved, but syllabus-plan linking needs permission/rules review:',planError);
+      setNotice('Subject update ho gaya. Existing syllabus chapters/topics safe hain, lekin syllabus-plan linking permission ki wajah se sync nahi ho saki. Firebase Rules/query check karni hogi.');
+     }
     }else{
      const created=await addDoc(collection(db,'schoolSubjects'),{...payload,createdAt:serverTimestamp(),createdBy:profile?.uid||''});
      subjectDocId=created.id;
@@ -199,7 +212,7 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
      }
     }
    }
-   setShowSubjectForm(false);setNotice(editingSubject?`Subject updated. Teacher assignment and legacy syllabus links synced to ${syncedPlans} plan(s); chapters, topics and completion history were preserved.`:`${rows.length} subject(s) saved successfully. Existing matching syllabus plans linked: ${syncedPlans}.`);
+   setShowSubjectForm(false);setNotice(editingSubject?(planSyncWarning?`Subject updated and teacher assignment saved. ${syncedPlans} syllabus plan(s) synced; some plan links could not be updated due to Firebase permission/query rules. Existing chapters, topics and completion history were preserved.`:`Subject updated. Teacher assignment and legacy syllabus links synced to ${syncedPlans} plan(s); chapters, topics and completion history were preserved.`):`${rows.length} subject(s) saved successfully. Existing matching syllabus plans linked: ${syncedPlans}.`);
   }catch(e){setError(errText(e));}finally{setBusy(false);}
  };
  const disableSubject=async s=>{if(!isAdmin||!window.confirm(`Disable ${s.subjectName}? Existing syllabus history will remain.`))return;try{await updateDoc(doc(db,'schoolSubjects',s.id),{status:'Disabled',updatedAt:serverTimestamp()});setNotice('Subject disabled. Existing syllabus is preserved.');}catch(e){setError(errText(e));}};
@@ -270,7 +283,7 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
    {!selectedSubject?<p style={{color:'#64748b'}}>Abhi is class ke liye subject available nahi hai. School Admin subject add karein ya Teacher ko subject assign karein.</p>:<><div style={{display:'flex',gap:12,alignItems:'center',flexWrap:'wrap',margin:'14px 0'}}><div style={{fontSize:28,fontWeight:800,color:'#1d4ed8'}}>{percent}%</div><div style={{flex:1,minWidth:150}}><div style={{height:10,background:'#e2e8f0',borderRadius:20,overflow:'hidden'}}><div style={{width:`${percent}%`,height:'100%',background:'#2563eb'}}/></div><small style={{color:'#64748b'}}>{completed} completed / {chapters.length} total chapters</small></div>{selectedPlan&&canDelete&&<button style={danger} onClick={deleteWholePlan}>Delete Syllabus</button>}</div>
    {chapters.length===0?<p style={{color:'#64748b'}}>Abhi syllabus chapter add nahi hua.</p>:chapters.map((ch,i)=><div key={`${ch.title}-${i}`} style={{border:'1px solid #e2e8f0',borderRadius:10,padding:12,margin:'9px 0'}}><div style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><div><b>{i+1}. {ch.title}</b><span style={{marginLeft:8,fontSize:11,color:ch.status==='Completed'?'#15803d':'#b45309'}}>{ch.status||'Pending'}</span><div style={{fontSize:13,color:'#475569',marginTop:4}}>Topics: {(ch.topics||[]).length} topic(s) · {(ch.topics||[]).slice(0,3).join(', ')}{(ch.topics||[]).length>3?' …':''}</div>{ch.objective&&<div style={{fontSize:13,color:'#64748b',marginTop:4}}>Objective: {ch.objective}</div>}</div><div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}>{(canEdit||canCreate)&&<button style={soft} onClick={()=>openTopicManager(i)}>Manage Topics</button>}{canEdit&&<><button style={soft} onClick={()=>changeChapterStatus(i,ch.status==='Completed'?'Pending':'Completed')}>{ch.status==='Completed'?'Mark Pending':'Mark Completed'}</button><button style={soft} onClick={()=>editChapter(ch,i)}>Edit</button></>}{canDelete&&<button style={danger} onClick={()=>deleteChapter(i)}>Delete</button>}</div></div></div>)}</>}
   </section>
-  {showSubjectForm&&<div style={{position:'fixed',inset:0,background:'#0008',display:'grid',placeItems:'center',zIndex:1200,padding:14}}><form onSubmit={saveSubject} style={{background:'#fff',borderRadius:14,padding:20,width:'100%',maxWidth:600,maxHeight:'90vh',overflowY:'auto',boxSizing:'border-box'}}><h3>{editingSubject?'Edit Subject':'Add Multiple Subjects'}</h3><p style={{color:'#64748b',fontSize:13,marginTop:-6}}>Academic Session: {currentSession?.name||'Selected Session'} · Ek baar mein jitne chahein subjects add karein.</p>
+  {showSubjectForm&&<div style={{position:'fixed',inset:0,background:'#0008',display:'grid',placeItems:'center',zIndex:1200,padding:14}}><form onSubmit={saveSubject} style={{background:'#fff',borderRadius:14,padding:20,width:'100%',maxWidth:600,maxHeight:'90vh',overflowY:'auto',boxSizing:'border-box'}}><h3>{editingSubject?'Edit Subject':'Add Multiple Subjects'}</h3><p style={{color:'#64748b',fontSize:13,marginTop:-6}}>Academic Session: {currentSession?.name||'Selected Session'} · Ek baar mein jitne chahein subjects add karein.</p>{error&&<div role="alert" style={{...box,background:'#fff1f2',borderColor:'#fecdd3',color:'#9f1239',margin:'10px 0'}}>{error}</div>}
    {(editingSubject?[subjectForm]:bulkSubjects).map((row,index)=><div key={index} style={{border:'1px solid #e2e8f0',borderRadius:10,padding:12,marginBottom:12}}>
     <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}><strong>Subject {index+1}</strong>{!editingSubject&&bulkSubjects.length>1&&<button type="button" style={danger} onClick={()=>removeBulkSubjectRow(index)}>Remove</button>}</div>
     <label style={{display:'block',fontWeight:650,marginBottom:8}}>Class<select required style={field} value={row.className} onChange={e=>editingSubject?setSubjectForm({...subjectForm,className:e.target.value}):updateBulkSubject(index,{className:e.target.value})}><option value="">Select Class</option>{activeClasses.map(c=><option key={c.id} value={c.className}>{c.label||getClassLabel(c.className)}</option>)}</select></label>
