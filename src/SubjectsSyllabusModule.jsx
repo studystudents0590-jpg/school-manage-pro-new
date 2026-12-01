@@ -74,20 +74,40 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
   if(!schoolId||!sessionId){setPlans([]);return;}
   if(isTeacher){
    const teacherId=profile?.teacherId||'';
-   const assignedSubjectIds=new Set(subjects
-    .filter(s=>s.schoolId===schoolId&&s.sessionId===sessionId&&(s.status||'Active')!=='Disabled'
-      &&(s.teacherIds||[]).includes(teacherId))
-    .map(s=>s.id));
-   if(!teacherId||!assignedSubjectIds.size){setPlans([]);return;}
-   const qp=query(collection(db,'syllabusPlans'),
-    where('schoolId','==',schoolId),
-    where('teacherIds','array-contains',teacherId));
-   return onSnapshot(qp,snap=>{
-    const rows=snap.docs.map(d=>({id:d.id,...d.data()}))
-     .filter(plan=>plan.sessionId===sessionId&&assignedSubjectIds.has(plan.subjectId));
-    setPlans(rows);
-    setError('');
-   },e=>setError(`Syllabus plans: ${errText(e)}`));
+   // Do not depend on syllabusPlans.teacherIds: older plans may not have this
+   // field or it may be stale even though the linked schoolSubjects assignment
+   // is correct. Read each assigned subject's plan using its immutable subjectId.
+   // Firestore Rules must authorize this through teacherCanReadSyllabus(data),
+   // which verifies the linked schoolSubjects.teacherIds assignment.
+   const assignedSubjectsForPlans=subjects.filter(s=>
+    s.schoolId===schoolId
+    &&s.sessionId===sessionId
+    &&(s.status||'Active')!=='Disabled'
+    &&(s.teacherIds||[]).includes(teacherId)
+    &&s.id
+   );
+   if(!teacherId||!assignedSubjectsForPlans.length){setPlans([]);return;}
+   let active=true;
+   const snapshotsBySubject=new Map();
+   const unsubscribers=assignedSubjectsForPlans.map(subject=>{
+    const qp=query(
+     collection(db,'syllabusPlans'),
+     where('schoolId','==',schoolId),
+     where('sessionId','==',sessionId),
+     where('className','==',subject.className),
+     where('subjectId','==',subject.id)
+    );
+    return onSnapshot(qp,snap=>{
+     if(!active)return;
+     snapshotsBySubject.set(subject.id,snap.docs.map(d=>({id:d.id,...d.data()})));
+     const rows=[...snapshotsBySubject.values()].flat();
+     setPlans(rows);
+     setError('');
+    },e=>{
+     if(active)setError(`Syllabus plans (${subject.subjectName}): ${errText(e)}`);
+    });
+   });
+   return ()=>{active=false;unsubscribers.forEach(unsubscribe=>unsubscribe());};
   }
   const qp=query(collection(db,'syllabusPlans'),where('schoolId','==',schoolId),where('sessionId','==',sessionId));
   return onSnapshot(qp,snap=>setPlans(snap.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(`Syllabus plans query: ${errText(e)}`));
@@ -101,7 +121,10 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
  },[classes,sessionId,isTeacher,assignedClasses]);
  const visibleSubjects=useMemo(()=>subjects.filter(s=>s.sessionId===sessionId&&s.className===className&&(s.status||'Active')!=='Disabled').filter(s=>!isTeacher||(s.teacherIds||[]).includes(profile?.teacherId||'')),[subjects,sessionId,className,isTeacher,profile?.teacherId]);
  const selectedSubject=visibleSubjects.find(s=>s.id===subjectId)||visibleSubjects[0]||null;
- const selectedPlan=selectedSubject?plans.find(x=>x.subjectId===selectedSubject.id&&x.className===className&&x.sessionId===sessionId):null;
+ const matchingSelectedPlans=selectedSubject?plans.filter(x=>x.subjectId===selectedSubject.id&&x.className===className&&x.sessionId===sessionId):[];
+ // If duplicate legacy plans exist, prefer the plan that already contains the
+ // most chapters so an empty duplicate never hides the saved syllabus.
+ const selectedPlan=[...matchingSelectedPlans].sort((a,b)=>(Array.isArray(b.chapters)?b.chapters.length:0)-(Array.isArray(a.chapters)?a.chapters.length:0))[0]||null;
  const chapters=selectedPlan?.chapters||[];
  const canAddChapter=isAdmin || (selectedPlan ? canEdit : canCreate);
  const completed=chapters.filter(c=>c.status==='Completed').length;
@@ -218,7 +241,7 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
  const disableSubject=async s=>{if(!isAdmin||!window.confirm(`Disable ${s.subjectName}? Existing syllabus history will remain.`))return;try{await updateDoc(doc(db,'schoolSubjects',s.id),{status:'Disabled',updatedAt:serverTimestamp()});setNotice('Subject disabled. Existing syllabus is preserved.');}catch(e){setError(errText(e));}};
  const savePlan=async nextChapters=>{
   if(!selectedSubject||!schoolId||!sessionId)return;
-  const existing=plans.find(x=>x.subjectId===selectedSubject.id&&x.className===className&&x.sessionId===sessionId);
+  const existing=selectedPlan||plans.filter(x=>x.subjectId===selectedSubject.id&&x.className===className&&x.sessionId===sessionId).sort((a,b)=>(Array.isArray(b.chapters)?b.chapters.length:0)-(Array.isArray(a.chapters)?a.chapters.length:0))[0];
   const payload={schoolId,schoolName:schoolName||'',sessionId,sessionName:currentSession?.name||'',className,subjectId:selectedSubject.id,subjectName:selectedSubject.subjectName,teacherIds:selectedSubject.teacherIds||[],teacherAuthUids:selectedSubject.teacherAuthUids||[],chapters:nextChapters,updatedAt:serverTimestamp(),updatedBy:profile?.teacherId||profile?.uid||''};
   if(existing)await updateDoc(doc(db,'syllabusPlans',existing.id),payload);
   else await addDoc(collection(db,'syllabusPlans'),{...payload,createdAt:serverTimestamp(),createdBy:profile?.teacherId||profile?.uid||''});
