@@ -234,7 +234,7 @@ export default function AttendanceModule({schoolId,schoolName,profile,students=[
   const studentHistory=useMemo(()=>historyStudent?records.filter(r=>r.studentId===historyStudent.id).sort((a,b)=>(b.date||'').localeCompare(a.date||'')):[],[records,historyStudent]);
 
   return <section className="workspace">
-    <div className="section-head"><div><h2>✅ Attendance Management</h2><p>{schoolName||'School'} · Admission-linked students · Nursery to Class 12 as configured in this school.</p></div><button style={styles.secondary} onClick={onBack}>← Dashboard</button></div>
+    <div className="section-head"><div><h2>✅ Attendance Management</h2><p>{schoolName||'School'} · Admission-linked students · Nursery to Class 12 as configured in this school.</p></div><button style={styles.secondary} onClick={onBack}>← Back</button></div>
     {studentsLoading&&<p style={styles.muted}>Loading admitted students…</p>}
     {!schoolId&&<p className="pending">Please select one school from the top menu before using Attendance.</p>}
     {error&&<p role="alert" style={{background:'#fee2e2',color:'#991b1b',padding:11,borderRadius:8,whiteSpace:'pre-wrap'}}>{error}</p>}
