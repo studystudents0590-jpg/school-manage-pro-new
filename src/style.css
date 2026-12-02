@@ -87,3 +87,22 @@
 .module-navigation .back{border:1px solid #d8e2ef;background:#fff;color:#244b73;border-radius:9px;padding:9px 14px;font-weight:700;cursor:pointer}
 .module-navigation .dashboard-direct{background:#eaf3ff;border-color:#c8ddf7;color:#1559a6}
 @media(max-width:640px){.top{gap:8px;padding:0 12px}.top>div:last-child{gap:6px!important}.top .secondary{padding:8px 9px;font-size:12px}}
+
+
+/* Mobile top-bar layout: title and actions occupy separate rows to avoid overlap. */
+@media (max-width: 640px){
+  .top{
+    height:auto; min-height:0; width:100%; padding:10px 12px;
+    display:grid; grid-template-columns:44px minmax(0,1fr);
+    grid-template-areas:"menu title" "actions actions";
+    align-items:center; column-gap:10px; row-gap:10px;
+    position:sticky; top:0; z-index:20;
+  }
+  .top>.mobile-menu-toggle{grid-area:menu; display:block; width:44px; min-height:44px;}
+  .top>div:first-of-type{grid-area:title; min-width:0; width:100%;}
+  .top>div:first-of-type b{display:block; font-size:16px; line-height:1.25; overflow-wrap:anywhere;}
+  .top>div:first-of-type small{font-size:11px; line-height:1.35; white-space:normal; overflow-wrap:anywhere;}
+  .top>div:last-child{grid-area:actions; width:100%; min-width:0; display:flex; flex-wrap:wrap; gap:7px!important; justify-content:flex-start; align-items:center;}
+  .top>div:last-child select{flex:1 1 145px; width:auto; max-width:none; min-width:0;}
+  .top>div:last-child button{flex:0 0 auto; white-space:nowrap; padding:9px 11px; font-size:13px;}
+}
