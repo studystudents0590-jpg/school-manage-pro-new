@@ -48,14 +48,20 @@ export default function App(){
   setActiveState(current=>{
    const destination=typeof next==='function'?next(current):next;
    if(destination===current)return current;
-   if(destination==='Dashboard') navigationHistory.current=[];
-   else navigationHistory.current.push(current);
+   // Keep Dashboard in the same navigation history. Selecting Dashboard
+   // must not erase the page the user came from; Back can return there.
+   navigationHistory.current.push(current);
+   // Prevent unbounded growth during long sessions.
+   if(navigationHistory.current.length>100) navigationHistory.current.shift();
    return destination;
   });
  };
  const goBack=()=>{
+  // Return to the exact previous top-level module. Do not route every Back
+  // action to Dashboard unless Dashboard really was the previous screen.
   const previous=navigationHistory.current.pop();
-  setActiveState(previous||'Dashboard');
+  if(previous) setActiveState(previous);
+  else setActiveState('Dashboard');
  };
  const [schools,setSchools]=useState([{id:'legacy-ips',name:'Iqra Public School',code:'IPS001',city:'Gadayipur, Mauaima, Prayagraj',status:'Active',legacy:true},{id:'legacy-ips2',name:'ips2',code:'IPS002',city:'',status:'Active',legacy:true}]);
  const [students,setStudents]=useState([]),[studentsLoading,setStudentsLoading]=useState(false),[studentError,setStudentError]=useState('');
