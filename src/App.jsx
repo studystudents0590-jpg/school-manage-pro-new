@@ -45,18 +45,20 @@ export default function App(){
  const [active,setActiveState]=useState('Dashboard'),[queryText,setQueryText]=useState(''),[school,setSchool]=useState('All Schools'),[mobileNavOpen,setMobileNavOpen]=useState(false);
  const navigationHistory=useRef([]);
  const setActive=(next)=>{
-  setActiveState(current=>{
-   const destination=typeof next==='function'?next(current):next;
-   if(destination===current)return current;
-   // Keep a real module-to-module history, including Dashboard navigation.
-   // Dashboard is a destination, not a command to erase the previous screen.
-   navigationHistory.current.push(current);
-   return destination;
-  });
+  // Keep navigation-history mutations OUTSIDE React state updater callbacks.
+  // React StrictMode may invoke updater callbacks more than once in development.
+  const destination=typeof next==='function'?next(active):next;
+  if(!destination || destination===active)return;
+  navigationHistory.current.push(active);
+  setActiveState(destination);
  };
  const goBack=()=>{
-  const previous=navigationHistory.current.pop();
-  setActiveState(previous||'Dashboard');
+  // Skip accidental duplicate entries and restore the actual previous module.
+  let previous=navigationHistory.current.pop();
+  while(previous===active && navigationHistory.current.length){
+   previous=navigationHistory.current.pop();
+  }
+  setActiveState(previous || 'Dashboard');
  };
  const [schools,setSchools]=useState([{id:'legacy-ips',name:'Iqra Public School',code:'IPS001',city:'Gadayipur, Mauaima, Prayagraj',status:'Active',legacy:true},{id:'legacy-ips2',name:'ips2',code:'IPS002',city:'',status:'Active',legacy:true}]);
  const [students,setStudents]=useState([]),[studentsLoading,setStudentsLoading]=useState(false),[studentError,setStudentError]=useState('');
