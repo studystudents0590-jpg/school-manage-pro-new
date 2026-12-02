@@ -48,12 +48,22 @@ export default function App(){
   // Keep navigation-history mutations OUTSIDE React state updater callbacks.
   // React StrictMode may invoke updater callbacks more than once in development.
   const destination=typeof next==='function'?next(active):next;
-  if(!destination || destination===active)return;
+  if(!destination)return;
+
+  // Dashboard is a destination, not a page in the Back stack.
+  // Clear stale module entries whenever the user explicitly returns home.
+  if(destination==='Dashboard'){
+   navigationHistory.current=[];
+   if(active!=='Dashboard')setActiveState('Dashboard');
+   return;
+  }
+
+  if(destination===active)return;
   navigationHistory.current.push(active);
   setActiveState(destination);
  };
  const goBack=()=>{
-  // Skip accidental duplicate entries and restore the actual previous module.
+  // Restore the most recently visited module without adding another history entry.
   let previous=navigationHistory.current.pop();
   while(previous===active && navigationHistory.current.length){
    previous=navigationHistory.current.pop();
