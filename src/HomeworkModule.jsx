@@ -115,10 +115,10 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
    {!isParent&&(isAdmin||isTeacher)&&<><button style={soft} onClick={()=>startEdit(a)}>Edit</button>{isAdmin&&<button style={{...soft,color:'#b91c1c'}} onClick={()=>remove(a)}>Delete</button>}</>}
   </div>
  </article>;
- if(!schoolId)return <section className="workspace"><button className="back" onClick={onBack}>← Dashboard</button><p className="pending">Please select a school first.</p></section>;
+ if(!schoolId)return <section className="workspace"><button className="back" onClick={onBack}>← Back</button><p className="pending">Please select a school first.</p></section>;
  const submissionView=tab.startsWith('Submissions:')?assignments.find(a=>a.id===tab.split(':')[1]):null;
  return <section className="workspace">
-  <div className="section-head"><div><h2>📖 Homework Management</h2><p>{schoolName||profile?.schoolName||'School'} · Assign, share, submit and check homework</p></div><button className="back" onClick={onBack}>← Dashboard</button></div>
+  <div className="section-head"><div><h2>📖 Homework Management</h2><p>{schoolName||profile?.schoolName||'School'} · Assign, share, submit and check homework</p></div><button className="back" onClick={onBack}>← Back</button></div>
   {error&&<div className="pending" style={{background:'#fee2e2',color:'#991b1b'}}>{error}</div>}{notice&&<div className="pending" style={{background:'#dcfce7',color:'#166534'}}>{notice}</div>}
   <div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'14px 0'}}>{(isParent?['My Homework']:['Assignments',...((isAdmin||isTeacher)?['Create Homework']:[])]).map(t=><button key={t} style={tab===t?btn:soft} onClick={()=>{setTab(t);setError('');}}>{t}</button>)}</div>
   {loading?<p>Loading homework…</p>:null}
