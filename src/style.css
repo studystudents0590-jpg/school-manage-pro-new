@@ -12,3 +12,43 @@
   .top{width:100%;min-width:0}
   .content{width:100%;max-width:none;margin:0;padding:12px}
 }
+
+/* Single role-aware login experience */
+.auth-page{min-height:100vh;width:100%;display:flex;align-items:center;justify-content:center;padding:24px 14px;box-sizing:border-box;background:radial-gradient(circle at 15% 10%,#d9efff 0,transparent 34%),linear-gradient(145deg,#eaf4ff,#f7faff 52%,#e8f2ff);font-family:Inter,Arial,sans-serif}
+.auth-card{width:min(760px,100%);background:rgba(255,255,255,.96);border:1px solid #e1eaf5;border-radius:25px;padding:28px 34px;box-shadow:0 22px 65px rgba(24,61,105,.15);box-sizing:border-box}
+.auth-checking{max-width:420px;text-align:center}
+.auth-school-brand{display:flex;align-items:center;justify-content:center;gap:14px;text-align:left;margin:0 auto 18px;color:#102b52}
+.auth-school-brand img{width:76px;height:76px;object-fit:contain;border-radius:12px}
+.auth-school-brand h1{font-family:Georgia,serif;font-size:clamp(22px,4vw,34px);margin:0;line-height:1.1}
+.auth-school-brand p{font-size:11px;font-weight:800;letter-spacing:3px;margin:6px 0 4px;text-align:center}
+.auth-school-brand small{font-size:12px;color:#526781}
+.auth-product-title{text-align:center;margin:8px 0 23px}
+.auth-product-title h2{font-size:clamp(24px,4vw,32px);color:#15335c;margin:0 0 5px}
+.auth-product-title p{margin:0;color:#718096;font-size:14px}
+.auth-role-heading{display:flex;align-items:center;gap:15px;margin:20px 0 14px;color:#17365f;font-size:20px;justify-content:center}
+.auth-role-heading span{height:1px;background:#dce5f0;flex:1}
+.auth-role-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}
+.auth-role-option{position:relative;min-width:0;min-height:91px;border:1px solid #dce5ef;background:#fff;border-radius:13px;color:#30435e;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:10px 5px;box-shadow:0 2px 6px rgba(25,55,90,.04)}
+.auth-role-option span{font-size:25px;line-height:1}
+.auth-role-option b{font-size:12px;text-align:center;white-space:normal}
+.auth-role-option.active{border:2px solid #1769d2;background:#edf5ff;color:#124f9e;box-shadow:0 5px 14px rgba(23,105,210,.12)}
+.auth-role-option i{position:absolute;right:-5px;top:-7px;width:21px;height:21px;border-radius:50%;background:#1769d2;color:#fff;font-style:normal;font-size:13px;display:grid;place-items:center;border:2px solid white}
+.auth-role-hint{margin:14px 0 19px;padding:10px 13px;border-radius:30px;text-align:center;background:#edf5ff;color:#315779;font-size:12px}
+.auth-label{display:block;margin:13px 0 7px;color:#33465f;font-size:13px;font-weight:700}
+.auth-input{display:block;width:100%;box-sizing:border-box;padding:14px 15px;border:1px solid #cfd9e6;border-radius:12px;background:#fff;color:#1b2e48;font-size:15px;outline:none}
+.auth-input:focus{border-color:#2676d5;box-shadow:0 0 0 3px rgba(38,118,213,.12)}
+.auth-login-options{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:13px 2px 4px;font-size:13px;color:#46566d}
+.auth-login-options label{display:flex;align-items:center;gap:7px}
+.auth-login-options input{width:17px;height:17px;accent-color:#1769d2}
+.auth-login-options button,.auth-text-link,.auth-secondary-links button{border:0;background:transparent;color:#075ac2;text-decoration:underline;font-weight:700;padding:5px;cursor:pointer}
+.auth-submit{display:block;width:100%;margin:20px 0 0;padding:15px;border:0;border-radius:12px;background:linear-gradient(100deg,#0756b5,#176fd0);color:white;font-weight:800;font-size:17px;box-shadow:0 7px 15px rgba(16,91,180,.2)}
+.auth-submit:disabled{opacity:.65;cursor:wait}
+.auth-register-row{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:22px;padding-top:18px;border-top:1px solid #e3eaf2;color:#43536b;font-size:14px}
+.auth-register-row button{border:1px solid #1769d2;border-radius:25px;padding:10px 19px;background:#fff;color:#075ac2;font-weight:750}
+.auth-secondary-links{display:flex;justify-content:center;gap:12px;margin-top:9px;flex-wrap:wrap}
+.auth-secondary-links button{font-size:12px}
+.auth-back-link{display:block;margin:10px auto 0}
+.auth-security-note{text-align:center;color:#8a98aa;font-size:11px;margin:17px 0 0}
+.auth-help{font-size:13px;line-height:1.5;color:#64748b}
+.auth-error{color:#a51f2b;background:#fff0f1;border:1px solid #ffd5d9;padding:11px 13px;border-radius:10px;font-size:13px;line-height:1.4}
+@media(max-width:600px){.auth-page{padding:12px 9px;align-items:flex-start}.auth-card{padding:20px 16px;border-radius:19px;margin:8px 0}.auth-school-brand{gap:9px}.auth-school-brand img{width:58px;height:58px}.auth-school-brand small{font-size:10px}.auth-role-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.auth-role-option{min-height:76px;padding:8px 3px}.auth-role-option span{font-size:22px}.auth-role-option b{font-size:11px}.auth-role-grid .auth-role-option:nth-child(4),.auth-role-grid .auth-role-option:nth-child(5){min-height:70px}.auth-login-options{font-size:12px}.auth-register-row{flex-wrap:wrap;gap:8px}}
