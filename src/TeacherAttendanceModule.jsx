@@ -63,7 +63,7 @@ export default function TeacherAttendanceModule({schoolId,schoolName,profile,isT
   <section style={panel}><h3 style={{marginTop:0}}>My Application History</h3>{applications.length?applications.map(a=><div key={a.id} style={{border:'1px solid #e2e8f0',borderRadius:9,padding:12,marginTop:9}}><b>{a.fromDate} to {a.toDate}</b><p style={{margin:'6px 0'}}>{a.reason}</p><span style={{background:(a.status||'Pending')==='Approved'?'#dcfce7':(a.status||'Pending')==='Rejected'?'#fee2e2':'#fef3c7',padding:'4px 9px',borderRadius:12}}>{a.status||'Pending'}</span></div>):<p style={{color:'#64748b'}}>Abhi koi application nahi hai.</p>}</section>
  </div>;
  return <div style={{padding:4}}>
-  <div style={{...panel,display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,flexWrap:'wrap'}}><div><h2 style={{margin:'0 0 5px'}}>👩‍🏫 Teacher & Staff Attendance</h2><small style={{color:'#64748b'}}>{schoolName||'Selected School'} · Admin controlled attendance</small></div><button style={btn} onClick={onBack}>← Dashboard</button></div>
+  <div style={{...panel,display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,flexWrap:'wrap'}}><div><h2 style={{margin:'0 0 5px'}}>👩‍🏫 Teacher & Staff Attendance</h2><small style={{color:'#64748b'}}>{schoolName||'Selected School'} · Admin controlled attendance</small></div><button style={btn} onClick={onBack}>← Back</button></div>
   {error&&<div style={{...panel,background:'#fee2e2',color:'#991b1b'}}>{error}</div>}{message&&<div style={{...panel,background:'#dcfce7',color:'#166534'}}>{message}</div>}
   <section style={panel}>
    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(180px,1fr))',gap:12}}>
