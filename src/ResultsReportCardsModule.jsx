@@ -185,7 +185,7 @@ export default function ResultsReportCardsModule({schoolId,schoolName,profile,st
     }
   };
  const publishable=activeExam?.status!=='Published';
- return <section className="workspace"><div className="section-head"><div><button className="back" onClick={onBack}>← Dashboard</button><h2>🏆 Results & Report Cards</h2><p>{schoolName||'School'} · Exam management, marks entry and student results</p></div><button style={soft} onClick={load}>↻ Refresh</button></div>
+ return <section className="workspace"><div className="section-head"><div><button className="back" onClick={onBack}>← Back</button><h2>🏆 Results & Report Cards</h2><p>{schoolName||'School'} · Exam management, marks entry and student results</p></div><button style={soft} onClick={load}>↻ Refresh</button></div>
   {error&&<div className="pending" style={{color:'#991b1b',background:'#fee2e2'}}>{error}</div>}{notice&&<div className="pending" style={{color:'#166534',background:'#dcfce7'}}>{notice}</div>}
   {!schoolId&&<div className="pending"><b>Select one school first.</b><p>Super Admin must select a school from the top school selector before opening this module.</p></div>}
   {schoolId&&<><div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'14px 0'}}>{['Exams','Marks Entry','Results','Report Cards','School Branding'].map(t=><button key={t} style={tab===t?btn:soft} onClick={()=>setTab(t)}>{t}</button>)}</div>
