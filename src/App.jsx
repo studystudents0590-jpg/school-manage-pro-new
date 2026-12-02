@@ -18,12 +18,11 @@ import TeacherAttendanceModule from './TeacherAttendanceModule.jsx';
 import ResultsReportCardsModule from './ResultsReportCardsModule.jsx';
 import ParentPortal from './ParentPortal.jsx';
 import HomeworkModule from './HomeworkModule.jsx';
-import StudentPerformanceModule from './StudentPerformanceModule.jsx';
 import { CLASS_LIST, getClassLabel, getClassOptionsWithLegacy, compareClasses } from './classSystem.js';
 
 const groups = [
  {title:'Super Admin',icon:'👑',items:[['Dashboard','📊'],['Schools Management','🏫'],['School Admins','👨‍💼'],['Roles & Permissions','🔐'],['Subscription & Plans','💳'],['System Settings','⚙️']]},
- {title:'Academic Management',icon:'🎓',items:[['Students','👨‍🎓'],['Admission','📝'],['Teachers & Staff','👩‍🏫'],['Teacher Attendance','🗓️'],['Classes & Sections','🏷️'],['Subjects & Syllabus','📚'],['Timetable','🗓️'],['Attendance','✅'],['Examinations','📋'],['Results & Report Cards','🏆'],['Student Performance & Progress','📈'],['Homework','📖']]},
+ {title:'Academic Management',icon:'🎓',items:[['Students','👨‍🎓'],['Admission','📝'],['Teachers & Staff','👩‍🏫'],['Teacher Attendance','🗓️'],['Classes & Sections','🏷️'],['Subjects & Syllabus','📚'],['Timetable','🗓️'],['Attendance','✅'],['Examinations','📋'],['Results & Report Cards','🏆'],['Homework','📖']]},
  {title:'Finance Management',icon:'💰',items:[['Fee Collection','💳'],['Fee Structure','🧮'],['Fee Dues','⏳'],['Student Ledger','📒'],['Fee Receipts','🧾'],['Discount & Scholarship','🎁'],['Expenses','💸'],['Financial Reports','📈']]},
  {title:'Communication',icon:'📢',items:[['Parent Portal','👨‍👩‍👧'],['Student Portal','🎒'],['Notices','📣'],['SMS & Notifications','✉️'],['Online Messages','💬'],['Homework Updates','📘']]},
  {title:'Other Services',icon:'🧰',items:[['Certificates','📜'],['ID Cards','🪪'],['Library','📚'],['Transport','🚌'],['Inventory','📦'],['Staff Payroll','💵'],['Backup & Security','🛡️'],['Reports & Analytics','📊']]}
@@ -40,6 +39,8 @@ const friendly=e=>e?.code==='auth/email-already-in-use'?'This email is already r
 export default function App(){
  const [user,setUser]=useState(null),[profile,setProfile]=useState(null),[checking,setChecking]=useState(true);
  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[authError,setAuthError]=useState(''),[loginLoading,setLoginLoading]=useState(false),[showRegister,setShowRegister]=useState(false),[forgotMode,setForgotMode]=useState(false),[showTeacherRegister,setShowTeacherRegister]=useState(false);
+ const [selectedLoginRole,setSelectedLoginRole]=useState('schooladmin');
+ const selectedLoginRoleRef=useRef('schooladmin');
  const [reg,setReg]=useState({schoolName:'',schoolCode:'',address:'',adminName:'',email:'',phone:'',password:''});
  const [active,setActive]=useState('Dashboard'),[queryText,setQueryText]=useState(''),[school,setSchool]=useState('All Schools');
  const [schools,setSchools]=useState([{id:'legacy-ips',name:'Iqra Public School',code:'IPS001',city:'Gadayipur, Mauaima, Prayagraj',status:'Active',legacy:true},{id:'legacy-ips2',name:'ips2',code:'IPS002',city:'',status:'Active',legacy:true}]);
@@ -93,6 +94,9 @@ export default function App(){
     await setDoc(doc(db,'users',current.uid),{role:'teacher',teacherId:teacherDoc.id,schoolId:td.schoolId,schoolName:p.schoolName,displayName:p.displayName,email:current.email,createdAt:serverTimestamp()});
    }
    if(!['superadmin','schooladmin','teacher','parent'].includes(p.role)) throw new Error('This account has no permitted role.');
+   const selectedRole=selectedLoginRoleRef.current;
+   const roleMatches=selectedRole==='appowner'?(p.role==='superadmin'&&current.uid===APP_OWNER_UID):p.role===selectedRole;
+   if(!roleMatches) throw new Error('This account is not registered as '+({appowner:'App Owner',schooladmin:'School Admin',teacher:'Teacher',parent:'Parent'}[selectedRole]||'the selected role')+'. Please choose the correct role above.');
    if(p.role==='teacher' && (!p.teacherId||!p.schoolId)) throw new Error('Teacher account is not linked correctly. Contact your School Admin.');
    if(p.role==='parent') {
     if(!p.schoolId) throw new Error('Parent account is not linked to a school. Contact your School Admin.');
@@ -200,7 +204,7 @@ export default function App(){
   return ()=>{cancelled=true;};
  },[user,profile,schools]);
 
- const handleLogin=async e=>{e.preventDefault();setAuthError('');setLoginLoading(true);try{await signInWithEmailAndPassword(auth,email.trim(),password);}catch(e){setAuthError(friendly(e));}finally{setLoginLoading(false);}};
+ const handleLogin=async e=>{e.preventDefault();setAuthError('');if(selectedLoginRole==='student'){setAuthError('Student Login is not enabled yet. Student account linking and Student Portal access must be configured first.');return;}setLoginLoading(true);try{await signInWithEmailAndPassword(auth,email.trim(),password);}catch(e){setAuthError(friendly(e));}finally{setLoginLoading(false);}};
  const handleForgotPassword=async e=>{e.preventDefault();setAuthError('');if(!email.trim()){setAuthError('Please enter your registered email address.');return;}setLoginLoading(true);try{await sendPasswordResetEmail(auth,email.trim().toLowerCase());setAuthError('Password reset link sent. Please check your email inbox and spam folder.');}catch(e){setAuthError(e?.code==='auth/user-not-found'?'No account was found with this email address.':e?.code==='auth/invalid-email'?'Please enter a valid email address.':friendly(e));}finally{setLoginLoading(false);}};
  const handleRegister=async e=>{
   e.preventDefault();setAuthError('');setLoginLoading(true);registrationInProgress.current=true;
@@ -325,26 +329,32 @@ export default function App(){
  const admissionSectionOptions=Array.isArray(selectedAdmissionClass?.sections)?selectedAdmissionClass.sections:[];
  const classes=getClassOptionsWithLegacy([...CLASS_LIST,...students.map(s=>s.className).filter(Boolean)]).map(c=>c.value);
  const activeStudents=students.filter(s=>(s.status||'Active')==='Active'&&!s.passedOut);
- if(checking)return <div style={styles.center}><div style={styles.loginCard}><h2>🏫 School Manager Pro</h2><p>Checking account...</p></div></div>;
- if(!user)return <div style={styles.center}><form style={styles.loginCard} onSubmit={showTeacherRegister?handleTeacherRegister:showRegister?handleRegister:forgotMode?handleForgotPassword:handleLogin}>
-  <div style={{fontSize:44,textAlign:'center'}}>🏫</div><h1 style={{textAlign:'center',marginBottom:5}}>School Manager Pro</h1>
-  <p style={{textAlign:'center',color:'#64748b'}}>{showTeacherRegister?'Teacher First-Time Registration':showRegister?'Register Your School':forgotMode?'Reset Your Password':'Secure Login'}</p>
-  {showTeacherRegister?<><p style={{fontSize:13,color:'#64748b',lineHeight:1.5}}>Use the same email address your School Admin entered in your teacher record. Verify your email before logging in.</p><label style={styles.label}>Teacher Email Address</label><input style={styles.loginInput} type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="Enter email added by School Admin"/><label style={styles.label}>Create Password</label><input style={styles.loginInput} type="password" minLength={6} required value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 6 characters"/></>:showRegister?<>
-
-   {Object.entries({schoolName:'School Name',schoolCode:'School Code',address:'School Address',adminName:'Owner / Admin Name',email:'Email Address',phone:'Mobile Number',password:'Create Password'}).map(([k,l])=><label key={k} style={styles.label}>{l}<input required style={styles.loginInput} type={k==='email'?'email':k==='password'?'password':'text'} value={reg[k]} onChange={e=>setReg({...reg,[k]:e.target.value})} minLength={k==='password'?6:undefined}/></label>)}
-   <p style={{fontSize:12,color:'#64748b'}}>Registration will be sent to Super Admin for approval.</p>
-  </>:<>
-   <label style={styles.label}>Email Address</label><input style={styles.loginInput} type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="Enter registered email"/>
-   {!forgotMode&&<><label style={styles.label}>Password</label><input style={styles.loginInput} type="password" required value={password} onChange={e=>setPassword(e.target.value)} placeholder="Enter password"/></>}
-   {forgotMode&&<p style={{fontSize:13,color:'#64748b',lineHeight:1.5}}>We will email a secure password reset link to the registered email address. This works for School Admin and Super Admin accounts.</p>}
+ if(checking)return <div className="auth-page"><div className="auth-card auth-checking"><h2>School Manager Pro</h2><p>Checking account...</p></div></div>;
+ if(!user)return <div className="auth-page"><form className="auth-card" onSubmit={showTeacherRegister?handleTeacherRegister:showRegister?handleRegister:forgotMode?handleForgotPassword:handleLogin}>
+  <div className="auth-school-brand"><img src="/ips-school-logo.jpg" alt="Iqra Public School logo"/><div><h1>Iqra Public School</h1><p>ENGLISH MEDIUM</p><small>Gadayipur, Mauaima, Prayagraj</small></div></div>
+  <div className="auth-product-title"><h2>School Manager Pro</h2><p>{showTeacherRegister?'Teacher First-Time Registration':showRegister?'Register Your School':forgotMode?'Reset Your Password':'Complete School Management System'}</p></div>
+  {!showRegister&&!showTeacherRegister&&!forgotMode&&<>
+   <div className="auth-role-heading"><span></span><b>Login As</b><span></span></div>
+   <div className="auth-role-grid">
+    {[['appowner','👑','App Owner'],['schooladmin','🎓','School Admin'],['teacher','🧑‍🏫','Teacher'],['parent','👨‍👩‍👧','Parent'],['student','🎒','Student']].map(([value,icon,label])=><button key={value} type="button" className={'auth-role-option '+(selectedLoginRole===value?'active':'')} onClick={()=>{selectedLoginRoleRef.current=value;setSelectedLoginRole(value);setAuthError('');}} aria-pressed={selectedLoginRole===value}><span>{icon}</span><b>{label}</b>{selectedLoginRole===value&&<i>✓</i>}</button>)}
+   </div>
+   <div className="auth-role-hint">Select your role and sign in using your registered credentials.</div>
   </>}
-  {authError&&<p style={styles.error}>{authError}</p>}
-  <button type="submit" disabled={loginLoading} style={styles.loginButton}>{loginLoading?'Please wait...':showTeacherRegister?'Send Verification Email':showRegister?'Submit Registration':forgotMode?'Send Reset Link':'Login'}</button>
-  {!showRegister&&!showTeacherRegister&&!forgotMode&&<button type="button" style={{...secondary,width:'100%',marginTop:10}} onClick={()=>{setForgotMode(true);setAuthError('');}}>Forgot Password?</button>}
-  {forgotMode&&<button type="button" style={{...secondary,width:'100%',marginTop:10}} onClick={()=>{setForgotMode(false);setAuthError('');}}>Back to Login</button>}
-  {!forgotMode&&!showTeacherRegister&&<button type="button" style={{...secondary,width:'100%',marginTop:10}} onClick={()=>{setShowRegister(!showRegister);setAuthError('');}}>{showRegister?'Already registered? Login':'Register New School'}</button>}
-  {!showRegister&&!forgotMode&&<button type="button" style={{...secondary,width:'100%',marginTop:10}} onClick={()=>{setShowTeacherRegister(!showTeacherRegister);setAuthError('');setPassword('');}}>{showTeacherRegister?'Back to Login':'Teacher First-Time Registration'}</button>}
-  <p style={{textAlign:'center',fontSize:12,color:'#64748b'}}>Firebase Authentication</p>
+  {showTeacherRegister?<><p className="auth-help">Use the same email address your School Admin entered in your teacher record. Verify your email before logging in.</p><label className="auth-label">Teacher Email Address</label><input className="auth-input" type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="Enter email added by School Admin"/><label className="auth-label">Create Password</label><input className="auth-input" type="password" minLength={6} required value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 6 characters"/></>:showRegister? <>
+   {Object.entries({schoolName:'School Name',schoolCode:'School Code',address:'School Address',adminName:'Owner / Admin Name',email:'Email Address',phone:'Mobile Number',password:'Create Password'}).map(([k,l])=><label key={k} className="auth-label">{l}<input required className="auth-input" type={k==='email'?'email':k==='password'?'password':'text'} value={reg[k]} onChange={e=>setReg({...reg,[k]:e.target.value})} minLength={k==='password'?6:undefined}/></label>)}
+   <p className="auth-help">Registration will be sent to Super Admin for approval.</p>
+  </>:<>
+   <label className="auth-label">Registered Email Address</label><input className="auth-input" type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="Enter your registered email"/>
+   {!forgotMode&&<><label className="auth-label">Password</label><input className="auth-input" type="password" required value={password} onChange={e=>setPassword(e.target.value)} placeholder="Enter password"/><div className="auth-login-options"><span>Use your registered account</span><button type="button" onClick={()=>{setForgotMode(true);setAuthError('');}}>Forgot Password?</button></div></>}
+   {forgotMode&&<p className="auth-help">We will email a secure password reset link to your registered email address.</p>}
+  </>}
+  {authError&&<p className="auth-error">{authError}</p>}
+  <button type="submit" disabled={loginLoading} className="auth-submit">{loginLoading?'Please wait...':showTeacherRegister?'Send Verification Email':showRegister?'Submit Registration':forgotMode?'Send Reset Link':'↪  Login'}</button>
+  {forgotMode&&<button type="button" className="auth-text-link auth-back-link" onClick={()=>{setForgotMode(false);setAuthError('');}}>Back to Login</button>}
+  {!forgotMode&&!showTeacherRegister&&!showRegister&&<div className="auth-register-row"><span>New User?</span><button type="button" onClick={()=>{setShowRegister(true);setAuthError('');}}>Register Your School</button></div>}
+  {!showRegister&&!forgotMode&&<div className="auth-secondary-links">{showTeacherRegister?<button type="button" onClick={()=>{setShowTeacherRegister(false);setAuthError('');}}>Back to Login</button>:!showRegister&&<button type="button" onClick={()=>{setShowTeacherRegister(true);setAuthError('');setPassword('');}}>Teacher First-Time Registration</button>}{showRegister&&<button type="button" onClick={()=>{setShowRegister(false);setAuthError('');}}>Already registered? Login</button>}</div>}
+  {showRegister&&<div className="auth-secondary-links"><button type="button" onClick={()=>{setShowRegister(false);setAuthError('');}}>Already registered? Login</button></div>}
+  <p className="auth-security-note">Secure sign-in • Firebase Authentication</p>
  </form></div>;
  if(isPending&&!isTeacher)return <div style={styles.center}><div style={styles.loginCard}><h2>⏳ Registration Pending</h2><p>Your school registration has been received. Super Admin approval is required before you can use the dashboard.</p><p><b>{profile?.schoolName||mySchool?.name}</b></p><button style={styles.loginButton} onClick={logout}>Logout</button></div></div>;
 
