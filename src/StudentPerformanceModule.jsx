@@ -155,6 +155,13 @@ export default function StudentPerformanceModule({schoolId,schoolName,profile,st
  const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const selectedStudentProgress=selectedStudent?progressFor(selectedStudent.id):null;
 
+ if(profile?.role==='superadmin'&&!schoolId)return <section style={panel}>
+  <div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap',alignItems:'center'}}>
+   <div><h2 style={{margin:'0 0 4px'}}>Student Performance & Progress</h2>
+    <p style={{margin:0,color:'#64748b'}}>Please select one school from the school selector at the top to view class-wise and subject-wise student performance.</p>
+   </div><button style={soft} onClick={onBack}>← Back</button>
+  </div>
+ </section>;
  if(loading)return <section style={panel}>Loading Student Performance & Progress…</section>;
  return <section>
   <div style={panel}><div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap',alignItems:'center'}}><div><h2 style={{margin:'0 0 4px'}}>Student Performance & Progress</h2><p style={{margin:0,color:'#64748b',fontSize:13}}>Class-wise and subject-wise syllabus topic tracking with student remarks.</p></div><button style={soft} onClick={onBack}>← Back</button></div>
