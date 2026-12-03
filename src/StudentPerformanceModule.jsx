@@ -1,183 +1,116 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { jsPDF } from 'jspdf';
-import { addDoc, collection, deleteDoc, doc, getDocs, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { CLASS_OPTIONS, getClassLabel, getClassOptionsWithLegacy } from './classSystem';
 
 const panel={background:'#fff',border:'1px solid #e2e8f0',borderRadius:12,padding:16,marginBottom:14};
 const field={width:'100%',padding:10,border:'1px solid #cbd5e1',borderRadius:8,boxSizing:'border-box',background:'#fff',fontSize:14};
 const btn={background:'#2457d6',color:'#fff',border:0,borderRadius:8,padding:'9px 13px',fontWeight:700,cursor:'pointer'};
-const soft={background:'#eef2ff',color:'#1e40af',border:0,borderRadius:8,padding:'9px 12px',fontWeight:650,cursor:'pointer'};
+const soft={background:'#eef2ff',color:'#1e40af',border:0,borderRadius:8,padding:'8px 11px',fontWeight:650,cursor:'pointer'};
 const danger={background:'#fee2e2',color:'#b91c1c',border:0,borderRadius:8,padding:'8px 11px',fontWeight:650,cursor:'pointer'};
-const errorText=e=>e?.message||e?.code||'Something went wrong.';
 const pct=(done,total)=>total?Math.round(done*100/total):0;
-const topicMapFor=(entry)=>entry?.topicProgress&&typeof entry.topicProgress==='object'?entry.topicProgress:{};
+const topicMapFor=e=>e?.topicProgress&&typeof e.topicProgress==='object'?e.topicProgress:{};
+const errorText=e=>e?.message||e?.code||'Something went wrong.';
+const safe=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const topicsOf=plan=>(plan?.chapters||[]).flatMap((ch,ci)=>(ch.topics||[]).map((topic,ti)=>({chapter:ch.title||`Chapter ${ci+1}`,topic,chapterIndex:ci,topicIndex:ti})));
 
 export default function StudentPerformanceModule({schoolId,schoolName,profile,students=[],isTeacher=false,onBack}){
- const isAdmin=['schooladmin','superadmin'].includes(profile?.role);
- const teacherId=profile?.teacherId||'';
+ const isAdmin=['schooladmin','superadmin'].includes(profile?.role),teacherId=profile?.teacherId||'';
  const [sessions,setSessions]=useState([]),[sessionId,setSessionId]=useState('');
- const [subjects,setSubjects]=useState([]),[plans,setPlans]=useState([]);
- const [className,setClassName]=useState(''),[subjectId,setSubjectId]=useState('');
- const [viewMode,setViewMode]=useState('class');
- const [entries,setEntries]=useState([]),[remarks,setRemarks]=useState([]);
+ const [subjects,setSubjects]=useState([]),[plans,setPlans]=useState([]),[entries,setEntries]=useState([]),[remarks,setRemarks]=useState([]),[coverage,setCoverage]=useState([]);
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
- const [selectedStudent,setSelectedStudent]=useState(null),[remarkText,setRemarkText]=useState(''),[editingRemark,setEditingRemark]=useState(null);
+ const [reportMode,setReportMode]=useState('students'),[className,setClassName]=useState(''),[subjectId,setSubjectId]=useState(''),[percentFilter,setPercentFilter]=useState('0');
+ const [selectedStudent,setSelectedStudent]=useState(null),[selectedDetail,setSelectedDetail]=useState(null),[remarkText,setRemarkText]=useState(''),[editingRemark,setEditingRemark]=useState(null),[search,setSearch]=useState('');
+ const [coverageTeacherId,setCoverageTeacherId]=useState('');
  const [paper,setPaper]=useState('A4'),[orientation,setOrientation]=useState('Portrait'),[margin,setMargin]=useState('Normal'),[showHeader,setShowHeader]=useState(true),[showFooter,setShowFooter]=useState(true),[showSignatures,setShowSignatures]=useState(true);
- const [search,setSearch]=useState('');
 
- useEffect(()=>{
-  if(!schoolId){setSessions([]);setLoading(false);return;}
-  setLoading(true);setError('');
-  const load=async()=>{
-   try{
-    const snap=await getDocs(query(collection(db,'academicSessions'),where('schoolId','==',schoolId)));
-    const rows=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.status==='Active'?-1:1)-(b.status==='Active'?-1:1));
-    setSessions(rows);setSessionId(old=>old||rows.find(x=>x.status==='Active')?.id||rows[0]?.id||'');
-   }catch(e){setError(`Academic sessions: ${errorText(e)}`);}finally{setLoading(false);}
-  };load();
- },[schoolId]);
+ useEffect(()=>{if(!schoolId){setSessions([]);setLoading(false);return;}let live=true;(async()=>{setLoading(true);try{const snap=await getDocs(query(collection(db,'academicSessions'),where('schoolId','==',schoolId)));if(!live)return;const rows=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.status==='Active'?-1:1)-(b.status==='Active'?-1:1));setSessions(rows);setSessionId(old=>old||rows.find(x=>x.status==='Active')?.id||rows[0]?.id||'');}catch(e){setError(`Academic sessions: ${errorText(e)}`);}finally{if(live)setLoading(false);}})();return()=>{live=false;};},[schoolId]);
 
- useEffect(()=>{
-  if(!schoolId||!sessionId){setSubjects([]);setPlans([]);return;}
-  let cancelled=false;
-  const load=async()=>{
-   try{
-    const base=[where('schoolId','==',schoolId)];
-    if(isTeacher){if(!teacherId){setError('Teacher ID missing in profile.');return;}const allowed=(profile?.classes||[]).filter(Boolean).slice(0,30);if(!allowed.length){setSubjects([]);setPlans([]);return;}base.push(where('teacherIds','array-contains',teacherId),where('className','in',allowed));}
-    const s=await getDocs(query(collection(db,'schoolSubjects'),...base));
-    const subjectRows=s.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.sessionId===sessionId&&(x.status||'Active')!=='Disabled');
-    if(cancelled)return;
-    setSubjects(subjectRows);
-    const planConstraints=[where('schoolId','==',schoolId)];
-    if(isTeacher)planConstraints.push(where('teacherIds','array-contains',teacherId),where('className','in',(profile?.classes||[]).filter(Boolean).slice(0,30)));
-    const p=await getDocs(query(collection(db,'syllabusPlans'),...planConstraints));
-    if(cancelled)return;
-    const ids=new Set(subjectRows.map(x=>x.id));
-    setPlans(p.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.sessionId===sessionId&&ids.has(x.subjectId)));
-    setError('');
-   }catch(e){setError(`Subjects / syllabus: ${errorText(e)}`);}
-  };load();return()=>{cancelled=true;};
- },[schoolId,sessionId,isTeacher,teacherId]);
+ useEffect(()=>{if(!schoolId||!sessionId){setSubjects([]);setPlans([]);setEntries([]);setRemarks([]);setCoverage([]);return;}let live=true;(async()=>{setLoading(true);setError('');try{
+   const [ss,pp,ee,rr]=await Promise.all([
+    getDocs(query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId))),
+    getDocs(query(collection(db,'syllabusPlans'),where('schoolId','==',schoolId))),
+    getDocs(query(collection(db,'studentPerformanceEntries'),where('schoolId','==',schoolId),where('sessionId','==',sessionId))),
+    getDocs(query(collection(db,'studentPerformanceRemarks'),where('schoolId','==',schoolId))),
+    Promise.resolve(null)
+   ]);if(!live)return;
+   const sub=ss.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.sessionId===sessionId&&(x.status||'Active')!=='Disabled');
+   const subIds=new Set(sub.map(x=>x.id));
+   setSubjects(sub.filter(x=>!isTeacher||(x.teacherIds||[]).includes(teacherId)));
+   setPlans(pp.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.sessionId===sessionId&&subIds.has(x.subjectId)));
+   setEntries(ee.docs.map(d=>({id:d.id,...d.data()})));
+   setRemarks(rr.docs.map(d=>({id:d.id,...d.data()})));
+   setCoverage(pp.docs.flatMap(d=>{const plan={id:d.id,...d.data()};return (plan.sessionId===sessionId?(plan.teachingCoverage||[]):[]).map((c,i)=>({...c,id:`${plan.id}_${i}`,planId:plan.id,className:plan.className,subjectId:plan.subjectId}));}));
+  }catch(e){setError(`Reports data load: ${errorText(e)}. Check syllabus-plan read/write permissions if teaching coverage does not load or save.`);}finally{if(live)setLoading(false);}})();return()=>{live=false;};},[schoolId,sessionId,isTeacher,teacherId]);
 
- const availableClasses=useMemo(()=>{
-  const values=isTeacher?(profile?.classes||[]):[...CLASS_OPTIONS.map(x=>x.value),...subjects.map(x=>x.className)];
-  return getClassOptionsWithLegacy(values.filter(Boolean)).map(x=>x.value);
- },[isTeacher,profile?.classes,subjects]);
+ const availableClasses=useMemo(()=>{const vals=isTeacher?(profile?.classes||[]):[...CLASS_OPTIONS.map(x=>x.value),...students.map(x=>x.className),...plans.map(x=>x.className)];return getClassOptionsWithLegacy(vals.filter(Boolean)).map(x=>x.value);},[isTeacher,profile?.classes,students,plans]);
  useEffect(()=>{if(availableClasses.length)setClassName(old=>availableClasses.includes(old)?old:availableClasses[0]);},[availableClasses]);
- const visibleSubjects=useMemo(()=>subjects.filter(x=>x.className===className),[subjects,className]);
- useEffect(()=>{setSubjectId(old=>visibleSubjects.some(x=>x.id===old)?old:visibleSubjects[0]?.id||'');},[visibleSubjects]);
- const selectedSubject=visibleSubjects.find(x=>x.id===subjectId)||null;
- const selectedPlan=plans.find(x=>x.subjectId===subjectId&&x.className===className&&x.sessionId===sessionId)||null;
- const chapters=selectedPlan?.chapters||[];
- const visibleStudents=useMemo(()=>students.filter(s=>s.schoolId===schoolId&&s.className===className&&(s.status||'Active')==='Active').filter(s=>!isTeacher||(profile?.classes||[]).includes(s.className)).filter(s=>`${s.name||''} ${s.admissionNo||''} ${s.fatherName||''}`.toLowerCase().includes(search.toLowerCase())),[students,schoolId,className,isTeacher,profile?.classes,search]);
+ const classSubjects=useMemo(()=>subjects.filter(s=>s.className===className),[subjects,className]);
+ useEffect(()=>{setSubjectId(old=>classSubjects.some(s=>s.id===old)?old:classSubjects[0]?.id||'');},[classSubjects]);
+ const selectedSubject=classSubjects.find(s=>s.id===subjectId);
+ const assignedTeacherOptions=useMemo(()=>{const ids=selectedSubject?.teacherIds||[],names=selectedSubject?.teacherNames||[];return ids.map((id,i)=>({id,name:names[i]||`Teacher ${i+1}`}));},[selectedSubject]);
+ useEffect(()=>{setCoverageTeacherId(old=>isTeacher?teacherId:(assignedTeacherOptions.some(t=>t.id===old)?old:assignedTeacherOptions[0]?.id||''));},[isTeacher,teacherId,assignedTeacherOptions]);
+ const activeCoverageTeacher=assignedTeacherOptions.find(t=>t.id===coverageTeacherId)||{id:teacherId||profile?.uid||'',name:profile?.displayName||profile?.name||'School Admin'};
+ const classPlans=useMemo(()=>plans.filter(p=>p.className===className),[plans,className]);
+ const activeStudents=useMemo(()=>students.filter(s=>s.schoolId===schoolId&&s.className===className&&(s.status||'Active')==='Active').filter(s=>!isTeacher||(profile?.classes||[]).includes(s.className)),[students,schoolId,className,isTeacher,profile?.classes]);
+ const allActiveStudents=useMemo(()=>students.filter(s=>s.schoolId===schoolId&&(s.status||'Active')==='Active').filter(s=>!isTeacher||(profile?.classes||[]).includes(s.className)),[students,schoolId,isTeacher,profile?.classes]);
+ const planFor=(cl,subId)=>plans.find(p=>p.className===cl&&p.subjectId===subId&&p.sessionId===sessionId);
+ const subjectFor=(id)=>subjects.find(s=>s.id===id);
+ const entryFor=(studentId,subId)=>entries.find(e=>e.studentId===studentId&&e.subjectId===subId&&e.className===className);
+ const progressFor=(student,plan)=>{const ent=entries.find(e=>e.studentId===student.id&&e.subjectId===plan.subjectId&&e.className===student.className);const map=topicMapFor(ent),all=topicsOf(plan);const done=all.filter(t=>map[t.chapter]?.[t.topic]===true).length;return {done,total:all.length,percent:pct(done,all.length)};};
+ const studentOverall=(student)=>{const ps=plans.filter(p=>p.className===student.className);let total=0,done=0;ps.forEach(p=>{const pr=progressFor(student,p);total+=pr.total;done+=pr.done;});return {done,total,percent:pct(done,total)};};
+ const filteredStudents=useMemo(()=>activeStudents.filter(s=>{const p=studentOverall(s).percent;return p>=Number(percentFilter)&&`${s.name||''} ${s.admissionNo||''}`.toLowerCase().includes(search.toLowerCase());}),[activeStudents,plans,entries,percentFilter,search]);
 
- useEffect(()=>{
-  if(!schoolId||!sessionId||!className||!subjectId){setEntries([]);setRemarks([]);return;}
-  let cancelled=false;
-  const load=async()=>{
-   try{
-    const base=[where('schoolId','==',schoolId),where('sessionId','==',sessionId),where('className','==',className),where('subjectId','==',subjectId)];
-    const [e,r]=await Promise.all([
-     getDocs(query(collection(db,'studentPerformanceEntries'),...base)),
-     getDocs(query(collection(db,'studentPerformanceRemarks'),where('schoolId','==',schoolId),where('className','==',className),where('subjectId','==',subjectId)))
-    ]);
-    if(cancelled)return;
-    setEntries(e.docs.map(d=>({id:d.id,...d.data()})));
-    setRemarks(r.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)));
-    setError('');
-   }catch(e){setError(`Performance data: ${errorText(e)}`);}
-  };load();return()=>{cancelled=true;};
- },[schoolId,sessionId,className,subjectId]);
-
- const entryFor=studentId=>entries.find(x=>x.studentId===studentId);
- const progressFor=studentId=>{
-  const map=topicMapFor(entryFor(studentId));let total=0,done=0;
-  chapters.forEach(ch=>(ch.topics||[]).forEach(topic=>{total++;if(map[ch.title]?.[topic]===true)done++;}));
-  return {total,done,percent:pct(done,total)};
- };
- const saveTopic=async(student,chapterTitle,topic,checked)=>{
-  if(!selectedSubject||!schoolId)return;
-  setBusy(true);setError('');
-  try{
-   const old=entryFor(student.id);const topicProgress={...topicMapFor(old),[chapterTitle]:{...(topicMapFor(old)[chapterTitle]||{}),[topic]:checked}};
-   const payload={schoolId,sessionId,studentId:student.id,studentName:student.name||'',className,section:student.section||'',subjectId,subjectName:selectedSubject.subjectName||'',topicProgress,updatedAt:serverTimestamp(),updatedBy:auth.currentUser?.uid||'',updatedByName:profile?.displayName||profile?.name||''};
-   if(old){await updateDoc(doc(db,'studentPerformanceEntries',old.id),payload);setEntries(rows=>rows.map(x=>x.id===old.id?{...x,...payload}:x));}
-   else{const ref=await addDoc(collection(db,'studentPerformanceEntries'),{...payload,createdAt:serverTimestamp()});setEntries(rows=>[...rows,{id:ref.id,...payload}]);}
-   setNotice(`${student.name}: progress saved.`);
-  }catch(e){setError(`Save progress: ${errorText(e)}`);}finally{setBusy(false);}
- };
- const addRemark=async e=>{
-  e.preventDefault();if(!selectedStudent||!remarkText.trim())return;
-  setBusy(true);setError('');
-  try{
-   const payload={schoolId,studentId:selectedStudent.id,studentName:selectedStudent.name||'',className,subjectId,subjectName:selectedSubject?.subjectName||'',text:remarkText.trim(),kind:isTeacher?'teacher':'admin',by:auth.currentUser?.uid||'',byName:profile?.displayName||profile?.name||'Staff',createdAt:serverTimestamp()};
-   if(editingRemark&&isAdmin){await updateDoc(doc(db,'studentPerformanceRemarks',editingRemark.id),{text:remarkText.trim(),updatedAt:serverTimestamp(),updatedBy:auth.currentUser?.uid||'',updatedByName:profile?.displayName||profile?.name||''});setRemarks(rows=>rows.map(x=>x.id===editingRemark.id?{...x,text:remarkText.trim()}:x));}
-   else{const ref=await addDoc(collection(db,'studentPerformanceRemarks'),payload);setRemarks(rows=>[{id:ref.id,...payload},...rows]);}
-   setRemarkText('');setEditingRemark(null);setNotice('Remark saved successfully.');
-  }catch(e){setError(`Save remark: ${errorText(e)}`);}finally{setBusy(false);}
- };
- const deleteRemark=async r=>{if(!isAdmin||!window.confirm('Delete this remark?'))return;setBusy(true);try{await deleteDoc(doc(db,'studentPerformanceRemarks',r.id));setRemarks(rows=>rows.filter(x=>x.id!==r.id));setNotice('Remark deleted.');}catch(e){setError(errorText(e));}finally{setBusy(false);}};
+ const reportRows=useMemo(()=>classPlans.map(plan=>{const sub=subjectFor(plan.subjectId),all=topicsOf(plan),cov=coverage.filter(c=>c.className===className&&c.subjectId===plan.subjectId);const covered=all.filter(t=>cov.some(c=>c.chapter===t.chapter&&c.topic===t.topic&&c.covered===true));const teacherNames=[...new Set(cov.filter(c=>c.covered).map(c=>c.teacherName).filter(Boolean))];return {plan,sub,all,covered,teacherNames,remaining:all.length-covered.length,percent:pct(covered.length,all.length)};}),[classPlans,coverage,subjects,className]);
+ const getStudentText=(student)=>{const ps=plans.filter(p=>p.className===student.className);const lines=[`${schoolName||'School'} — Student Progress Report`,`Student: ${student.name||''}`,`Class: ${getClassLabel(student.className)} · Admission: ${student.admissionNo||'—'}`];ps.forEach(p=>{const pr=progressFor(student,p);lines.push(`${subjectFor(p.subjectId)?.subjectName||p.subjectName}: ${pr.done}/${pr.total} topics (${pr.percent}%)`);(p.chapters||[]).forEach(ch=>{lines.push(`  ${ch.title}`);(ch.topics||[]).forEach(t=>{const e=entries.find(x=>x.studentId===student.id&&x.subjectId===p.subjectId);lines.push(`    ${topicMapFor(e)[ch.title]?.[t]===true?'Complete':'Pending'} — ${t}`);});});});return lines.join('\n');};
+ const getClassText=(cl)=>{const ss=allActiveStudents.filter(s=>s.className===cl),ps=plans.filter(p=>p.className===cl);const lines=[`${schoolName||'School'} — ${getClassLabel(cl)} Report`,`Students: ${ss.length}`];ps.forEach(p=>{const sub=subjectFor(p.subjectId),all=topicsOf(p),cov=coverage.filter(c=>c.className===cl&&c.subjectId===p.subjectId&&c.covered);const covered=all.filter(t=>cov.some(c=>c.chapter===t.chapter&&c.topic===t.topic));lines.push(`${sub?.subjectName||p.subjectName}: ${covered.length}/${all.length} taught topics (${pct(covered.length,all.length)}%)`);});ss.forEach(s=>{const pr=studentOverall(s);lines.push(`${s.name}: ${pr.percent}% (${pr.done}/${pr.total})`);});return lines.join('\n');};
+ const makePdf=(textContent,filename)=>{const pdf=new jsPDF({orientation:orientation.toLowerCase(),unit:'mm',format:paper.toLowerCase()});const w=pdf.internal.pageSize.getWidth(),h=pdf.internal.pageSize.getHeight(),m=margin==='Narrow'?8:margin==='Wide'?22:14;let y=m+4;pdf.setFont('helvetica','normal');pdf.setFontSize(10);const lines=pdf.splitTextToSize(textContent,w-2*m);lines.forEach(line=>{if(y>h-m){pdf.addPage();y=m+4;}pdf.text(line,m,y);y+=5;});if(showSignatures){if(y>h-m-20){pdf.addPage();y=m+4;}const sw=(w-2*m)/3;['Teacher Signature','Principal Signature','Parent Signature'].forEach((label,i)=>{pdf.line(m+i*sw,y+5,m+i*sw+sw-5,y+5);pdf.setFontSize(8);pdf.text(label,m+i*sw,y+10);});}if(showFooter){pdf.setFontSize(8);pdf.text(`School Manager Pro · ${new Date().toLocaleDateString()}`,m,h-5);}pdf.save(filename);};
+ const printText=(title,textContent)=>{const w=window.open('','_blank');if(!w){setError('Print ke liye pop-up allow karein.');return;}w.document.write(`<!doctype html><html><head><title>${safe(title)}</title><style>@page{size:${paper} ${orientation.toLowerCase()};margin:${margin==='Narrow'?'8mm':margin==='Wide'?'22mm':'14mm'}}body{font:12px Arial;color:#172033;white-space:pre-wrap}h1{text-align:center}</style></head><body>${showHeader?`<h1>${safe(schoolName||'School')}</h1>`:''}<h2>${safe(title)}</h2><div>${safe(textContent)}</div>${showSignatures?`<p style="display:flex;justify-content:space-between;margin-top:70px"><span>Teacher Signature</span><span>Principal Signature</span><span>Parent Signature</span></p>`:''}${showFooter?`<footer>School Manager Pro · ${new Date().toLocaleDateString()}</footer>`:''}<script>window.onload=()=>setTimeout(()=>window.print(),250)<\/script></body></html>`);w.document.close();};
+ const shareText=async(title,txt)=>{try{if(navigator.share)await navigator.share({title,text:txt});else{await navigator.clipboard.writeText(txt);setNotice('Report copied. WhatsApp mein paste kar sakte hain.');}}catch(e){if(e?.name!=='AbortError')setError(errorText(e));}};
+ const copyText=async txt=>{try{await navigator.clipboard.writeText(txt);setNotice('Report copied.');}catch(e){setError('Clipboard permission available nahi hai.');}};
+ const exportClass=cl=>{const txt=getClassText(cl);makePdf(txt,`${cl}-Class-Report.pdf`);};
+ const saveTopic=async(student,plan,chapter,topic,checked)=>{if(!plan||!schoolId)return;setBusy(true);try{const old=entries.find(x=>x.studentId===student.id&&x.subjectId===plan.subjectId&&x.className===student.className);const map={...topicMapFor(old),[chapter]:{...(topicMapFor(old)[chapter]||{}),[topic]:checked}};const payload={schoolId,sessionId,studentId:student.id,studentName:student.name||'',className:student.className,section:student.section||'',subjectId:plan.subjectId,subjectName:subjectFor(plan.subjectId)?.subjectName||plan.subjectName||'',topicProgress:map,updatedAt:serverTimestamp(),updatedBy:auth.currentUser?.uid||'',updatedByName:profile?.displayName||profile?.name||''};if(old){await updateDoc(doc(db,'studentPerformanceEntries',old.id),payload);setEntries(rows=>rows.map(x=>x.id===old.id?{...x,...payload}:x));}else{const ref=await addDoc(collection(db,'studentPerformanceEntries'),{...payload,createdAt:serverTimestamp()});setEntries(rows=>[...rows,{id:ref.id,...payload}]);}setNotice(`${student.name}: progress saved.`);}catch(e){setError(`Student progress save: ${errorText(e)}`);}finally{setBusy(false);}};
+ const saveCoverage=async(plan,item,checked)=>{if(!isAdmin&&!isTeacher)return;setBusy(true);setError('');try{const ids=plan.teacherIds||subjectFor(plan.subjectId)?.teacherIds||[],names=plan.teacherNames||subjectFor(plan.subjectId)?.teacherNames||[],ti=ids.indexOf(coverageTeacherId);const selectedTeacher=isTeacher?{id:teacherId,name:profile?.displayName||profile?.name||'Teacher'}:(ti>=0?{id:ids[ti],name:names[ti]||'Teacher'}:activeCoverageTeacher);const attributedId=selectedTeacher.id||profile?.uid||'admin';const ref=doc(db,'syllabusPlans',plan.id);const fresh=await getDoc(ref);if(!fresh.exists())throw new Error('Syllabus plan not found.');const current=fresh.data()?.teachingCoverage||[];const key=c=>c.teacherId===attributedId&&c.chapter===item.chapter&&c.topic===item.topic;const payload={teacherId:attributedId,teacherName:selectedTeacher.name||'Teacher',chapter:item.chapter,topic:item.topic,covered:checked,updatedBy:auth.currentUser?.uid||'',updatedAt:new Date().toISOString()};const idx=current.findIndex(key);const next=[...current];if(idx>=0)next[idx]={...next[idx],...payload};else next.push({...payload,createdAt:new Date().toISOString()});await updateDoc(ref,{teachingCoverage:next});setCoverage(rows=>[...rows.filter(c=>!(c.planId===plan.id&&key(c))),{...payload,id:`${plan.id}_${attributedId}_${item.chapterIndex}_${item.topicIndex}`,planId:plan.id,className,subjectId:plan.subjectId,covered:checked}]);setNotice('Teaching coverage updated.');}catch(e){setError(`Teaching coverage save: ${errorText(e)}. Check whether the teacher/admin has permission to update this syllabus plan.`);}finally{setBusy(false);}};
+ const addRemark=async e=>{e.preventDefault();if(!selectedStudent||!remarkText.trim())return;setBusy(true);try{const payload={schoolId,studentId:selectedStudent.id,studentName:selectedStudent.name||'',className:selectedStudent.className,subjectId:selectedDetail?.subjectId||'',subjectName:selectedDetail?.subjectName||'',text:remarkText.trim(),kind:isTeacher?'teacher':'admin',by:auth.currentUser?.uid||'',byName:profile?.displayName||profile?.name||'Staff',createdAt:serverTimestamp()};if(editingRemark){await updateDoc(doc(db,'studentPerformanceRemarks',editingRemark.id),{text:remarkText.trim(),updatedAt:serverTimestamp()});setRemarks(rows=>rows.map(r=>r.id===editingRemark.id?{...r,text:remarkText.trim()}:r));}else{const ref=await addDoc(collection(db,'studentPerformanceRemarks'),payload);setRemarks(rows=>[{id:ref.id,...payload},...rows]);}setRemarkText('');setEditingRemark(null);setNotice('Remark saved.');}catch(e){setError(errorText(e));}finally{setBusy(false);}};
  const studentRemarks=id=>remarks.filter(r=>r.studentId===id);
- const reportHtml=(targetStudents)=>{
-  const body=targetStudents.map(st=>{
-   const ent=entryFor(st.id),map=topicMapFor(ent),pr=progressFor(st.id);
-   const topics=chapters.flatMap(ch=>(ch.topics||[]).map(t=>`<tr><td>${escapeHtml(ch.title)}</td><td>${escapeHtml(t)}</td><td>${map[ch.title]?.[t]===true?'Completed':'Pending'}</td></tr>`)).join('');
-   const rem=studentRemarks(st.id).map(r=>`<p><b>${escapeHtml(r.byName||r.kind||'')} · ${escapeHtml(r.kind||'')}</b>: ${escapeHtml(r.text)}</p>`).join('')||'<p>No remarks recorded.</p>';
-   return `<article class="student"><h2>${escapeHtml(st.name||'Student')}</h2><p>Admission No: ${escapeHtml(st.admissionNo||'—')} · Class: ${escapeHtml(getClassLabel(st.className))} ${escapeHtml(st.section||'')}</p><p><b>Subject:</b> ${escapeHtml(selectedSubject?.subjectName||'')} · <b>Progress:</b> ${pr.percent}% (${pr.done}/${pr.total} topics)</p><table><thead><tr><th>Chapter</th><th>Topic</th><th>Status</th></tr></thead><tbody>${topics||'<tr><td colspan="3">No topics in syllabus.</td></tr>'}</tbody></table><h3>Remarks</h3>${rem}${showSignatures?'<div class="sign"><span>Teacher Signature</span><span>Principal Signature</span><span>Parent Signature</span></div>':''}</article>`;
-  }).join('');
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Student Performance Report</title><style>@page{size:${paper} ${orientation.toLowerCase()};margin:${margin==='Narrow'?'8mm':margin==='Wide'?'22mm':'14mm'};}body{font-family:Arial,sans-serif;color:#172033;font-size:12px}.school{text-align:center;border-bottom:2px solid #1e40af;padding-bottom:8px;margin-bottom:16px}.school h1{font-size:20px;margin:0 0 4px}.school p{margin:3px}.student{page-break-after:always;break-after:page}.student:last-child{page-break-after:auto}table{border-collapse:collapse;width:100%;margin-top:10px}th,td{border:1px solid #cbd5e1;padding:6px;text-align:left}th{background:#eff6ff}.sign{display:flex;justify-content:space-between;margin-top:50px}.sign span{border-top:1px solid #334155;padding-top:6px;min-width:25%;text-align:center}.footer{margin-top:22px;text-align:center;color:#64748b;font-size:10px}@media screen{body{max-width:900px;margin:20px auto;padding:20px}.student{border:1px solid #ddd;padding:18px;margin-bottom:18px}}</style></head><body>${showHeader?`<header class="school"><h1>${escapeHtml(schoolName||'School')}</h1><p>Student Performance & Progress Report</p><p>${escapeHtml(getClassLabel(className))} · ${escapeHtml(selectedSubject?.subjectName||'')} · ${escapeHtml(sessions.find(x=>x.id===sessionId)?.name||'')}</p></header>`:''}${body}${showFooter?`<div class="footer">Generated by School Manager Pro · ${new Date().toLocaleDateString()}</div>`:''}<script>window.onload=()=>setTimeout(()=>window.print(),300)</script></body></html>`;
- };
- const printReport=(student=null)=>{const target=student?[student]:visibleStudents;if(!target.length){setError('No students to print.');return;}const w=window.open('','_blank');if(!w){setError('Please allow pop-ups to print the report.');return;}w.document.open();w.document.write(reportHtml(target));w.document.close();};
- const createPdf=targetStudents=>{
-  const pdf=new jsPDF({orientation:orientation.toLowerCase(),unit:'mm',format:paper.toLowerCase()});
-  const pageW=pdf.internal.pageSize.getWidth(),pageH=pdf.internal.pageSize.getHeight();
-  const left=margin==='Narrow'?8:margin==='Wide'?22:14,right=left;let y=14;
-  const line=(text,size=10,bold=false)=>{pdf.setFont('helvetica',bold?'bold':'normal');pdf.setFontSize(size);const lines=pdf.splitTextToSize(String(text??''),pageW-left-right);if(y+lines.length*(size*0.42)+3>pageH-14){pdf.addPage();y=14;}pdf.text(lines,left,y);y+=lines.length*(size*0.42)+3;};
-  targetStudents.forEach((st,index)=>{
-   if(index){pdf.addPage();y=14;}
-   if(showHeader){line(schoolName||'School',17,true);line('Student Performance & Progress Report',12,true);line(`${getClassLabel(className)} · ${selectedSubject?.subjectName||''} · ${sessions.find(x=>x.id===sessionId)?.name||''}`,9);pdf.setDrawColor(100);pdf.line(left,y,pageW-right,y);y+=7;}
-   const pr=progressFor(st.id),map=topicMapFor(entryFor(st.id));
-   line(`Student: ${st.name||''}`,12,true);line(`Admission No: ${st.admissionNo||'—'}    Class: ${getClassLabel(st.className)} ${st.section||''}`,10);line(`Subject: ${selectedSubject?.subjectName||''}    Progress: ${pr.percent}% (${pr.done}/${pr.total} topics)`,10,true);y+=2;
-   line('CHAPTER / TOPIC STATUS',10,true);
-   chapters.forEach(ch=>(ch.topics||[]).forEach(topic=>line(`${ch.title} — ${topic} : ${map[ch.title]?.[topic]===true?'Completed':'Pending'}`,9)));
-   y+=3;line('REMARKS',10,true);
-   const rem=studentRemarks(st.id);if(!rem.length)line('No remarks recorded.',9);else rem.forEach(r=>line(`${r.byName||r.kind||'Staff'} (${r.kind||''}): ${r.text}`,9));
-   if(showSignatures){y+=15;const width=(pageW-left-right)/3;['Teacher Signature','Principal Signature','Parent Signature'].forEach((label,i)=>{const x=left+i*width;pdf.line(x,y,x+width-6,y);pdf.setFontSize(8);pdf.text(label,x,y+5);});y+=12;}
-   if(showFooter){pdf.setFontSize(8);pdf.setTextColor(100);pdf.text(`School Manager Pro · ${new Date().toLocaleDateString()}`,left,pageH-7);pdf.setTextColor(0);}
-  });
-  return pdf;
- };
- const downloadPdf=student=>{const target=student?[student]:visibleStudents;if(!target.length){setError('No students to export.');return;}try{createPdf(target).save(`${(student?.name||'Class-Performance').replace(/[^a-z0-9-_]/gi,'_')}-${className}-${selectedSubject?.subjectName||'Report'}.pdf`);}catch(e){setError(`PDF: ${errorText(e)}`);}};
- const sharePdf=async student=>{const target=[student];try{const pdf=createPdf(target);const blob=pdf.output('blob');const file=new File([blob],`${(student.name||'Student').replace(/[^a-z0-9-_]/gi,'_')}-Performance.pdf`,{type:'application/pdf'});if(navigator.share&&navigator.canShare?.({files:[file]})){await navigator.share({title:'Student Performance PDF',files:[file]});}else{pdf.save(file.name);setNotice('PDF downloaded. Share it from your device file manager.');}}catch(e){if(e?.name!=='AbortError')setError(`Share PDF: ${errorText(e)}`);}};
- const shareReport=async student=>{const pr=progressFor(student.id);const text=`${schoolName||'School'}\nStudent Performance Report\nStudent: ${student.name}\nClass: ${getClassLabel(className)} ${student.section||''}\nSubject: ${selectedSubject?.subjectName||''}\nProgress: ${pr.percent}% (${pr.done}/${pr.total} topics)\nRemarks:\n${studentRemarks(student.id).map(r=>`- ${r.text}`).join('\n')||'No remarks'}`;try{if(navigator.share)await navigator.share({title:'Student Performance Report',text});else if(navigator.clipboard){await navigator.clipboard.writeText(text);setNotice('Report text copied. You can paste it into WhatsApp.');}}catch(e){if(e?.name!=='AbortError')setError(errorText(e));}};
- const copyReport=async student=>{const pr=progressFor(student.id);const text=`${schoolName||'School'}\n${student.name} · ${getClassLabel(className)} ${student.section||''}\n${selectedSubject?.subjectName||''}: ${pr.percent}% (${pr.done}/${pr.total})\n${studentRemarks(student.id).map(r=>r.text).join('\n')}`;try{await navigator.clipboard.writeText(text);setNotice('Student report copied.');}catch(e){setError('Clipboard access is unavailable in this browser.');}};
- const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const selectedStudentProgress=selectedStudent?progressFor(selectedStudent.id):null;
+ const actionButtons=(title,txt,filename)=> <div style={{display:'flex',gap:6,flexWrap:'wrap'}}><button style={soft} onClick={()=>shareText(title,txt)}>Share</button><button style={soft} onClick={()=>makePdf(txt,filename)}>PDF</button><button style={soft} onClick={()=>copyText(txt)}>Copy</button><button style={soft} onClick={()=>printText(title,txt)}>Print</button></div>;
 
- if(profile?.role==='superadmin'&&!schoolId)return <section style={panel}>
-  <div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap',alignItems:'center'}}>
-   <div><h2 style={{margin:'0 0 4px'}}>Student Performance & Progress</h2>
-    <p style={{margin:0,color:'#64748b'}}>Please select one school from the school selector at the top to view class-wise and subject-wise student performance.</p>
-   </div><button style={soft} onClick={onBack}>← Back</button>
-  </div>
- </section>;
- if(loading)return <section style={panel}>Loading Student Performance & Progress…</section>;
+ if(profile?.role==='superadmin'&&!schoolId)return <section style={panel}><h2>Student Performance & Teaching Reports</h2><p>Please select one school from the school selector to view reports.</p><button style={soft} onClick={onBack}>← Back</button></section>;
+ if(loading)return <section style={panel}>Loading reports…</section>;
  return <section>
-  <div style={panel}><div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap',alignItems:'center'}}><div><h2 style={{margin:'0 0 4px'}}>Student Performance & Progress</h2><p style={{margin:0,color:'#64748b',fontSize:13}}>Class-wise and subject-wise syllabus topic tracking with student remarks.</p></div><button style={soft} onClick={onBack}>← Back</button></div>
+  <div style={panel}><div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap',alignItems:'center'}}><div><h2 style={{margin:'0 0 4px'}}>Student Performance & Teaching Reports</h2><p style={{margin:0,color:'#64748b',fontSize:13}}>Student percentage, chapter completion aur teacher teaching coverage — teen alag reports.</p></div><button style={soft} onClick={onBack}>← Back</button></div>
    {error&&<p style={{background:'#fee2e2',color:'#991b1b',padding:10,borderRadius:8}}>{error}</p>}{notice&&<p style={{background:'#dcfce7',color:'#166534',padding:10,borderRadius:8}}>{notice}</p>}
-   <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(170px,1fr))',gap:10,marginTop:14}}><label>Academic Session<select style={field} value={sessionId} onChange={e=>setSessionId(e.target.value)}>{sessions.map(s=><option key={s.id} value={s.id}>{s.name||s.sessionName||s.id}</option>)}</select></label><label>View<select style={field} value={viewMode} onChange={e=>setViewMode(e.target.value)}><option value="class">Class-wise</option><option value="subject">Subject-wise</option></select></label><label>Class<select style={field} value={className} onChange={e=>setClassName(e.target.value)}>{availableClasses.map(c=><option key={c} value={c}>{getClassLabel(c)}</option>)}</select></label><label>Subject<select style={field} value={subjectId} onChange={e=>setSubjectId(e.target.value)}>{visibleSubjects.map(s=><option key={s.id} value={s.id}>{s.subjectName}</option>)}</select></label></div>
-  </div>
-  <div style={panel}><div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap',alignItems:'center'}}><div><h3 style={{margin:'0 0 4px'}}>{viewMode==='class'?'Class-wise Student List':'Subject-wise Student Progress'}</h3><p style={{margin:0,color:'#64748b',fontSize:13}}>{getClassLabel(className)} · {selectedSubject?.subjectName||'Select a subject'} · {visibleStudents.length} students</p></div><div style={{display:'flex',gap:7,flexWrap:'wrap'}}><button style={soft} onClick={()=>downloadPdf(null)}>Download Class PDF</button><button style={soft} onClick={()=>printReport()}>Print Class</button></div></div>
-   <input style={{...field,margin:'12px 0'}} placeholder="Search student name / admission number" value={search} onChange={e=>setSearch(e.target.value)}/>
-   {!selectedSubject?<p style={{color:'#b45309'}}>No subject is assigned or available for this class in the selected session.</p>:!chapters.length?<p style={{color:'#b45309'}}>No chapters/topics are linked to this subject yet. Add them in Subjects & Syllabus first.</p>:<div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse',fontSize:13}}><thead><tr>{['Student','Admission No.','Topics Done','Progress','Remarks','Actions'].map(x=><th key={x} style={{padding:9,textAlign:'left',borderBottom:'1px solid #e2e8f0',whiteSpace:'nowrap'}}>{x}</th>)}</tr></thead><tbody>{visibleStudents.map(st=>{const p=progressFor(st.id);return <tr key={st.id}><td style={{padding:9,borderBottom:'1px solid #f1f5f9'}}><b>{st.name}</b><div style={{fontSize:11,color:'#64748b'}}>{st.section||''}</div></td><td style={{padding:9,borderBottom:'1px solid #f1f5f9'}}>{st.admissionNo||'—'}</td><td style={{padding:9,borderBottom:'1px solid #f1f5f9'}}>{p.done}/{p.total}</td><td style={{padding:9,borderBottom:'1px solid #f1f5f9',minWidth:130}}><b>{p.percent}%</b><div style={{height:7,background:'#e2e8f0',borderRadius:9,marginTop:5}}><div style={{width:`${p.percent}%`,height:7,background:'#2563eb',borderRadius:9}}/></div></td><td style={{padding:9,borderBottom:'1px solid #f1f5f9'}}>{studentRemarks(st.id).length}</td><td style={{padding:9,borderBottom:'1px solid #f1f5f9'}}><div style={{display:'flex',gap:5,flexWrap:'wrap'}}><button style={soft} onClick={()=>setSelectedStudent(st)}>View Details</button><button style={soft} onClick={()=>downloadPdf(st)}>Download PDF</button><button style={soft} onClick={()=>sharePdf(st)}>Share PDF</button><button style={soft} onClick={()=>printReport(st)}>Print</button><button style={soft} onClick={()=>copyReport(st)}>Copy</button></div></td></tr>})}{!visibleStudents.length&&<tr><td colSpan="6" style={{padding:18,textAlign:'center',color:'#64748b'}}>No active students found in this class.</td></tr>}</tbody></table></div>}
-  </div>
-  {selectedStudent&&<div style={{...panel,border:'2px solid #bfdbfe'}}><div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap'}}><div><h3 style={{margin:'0 0 4px'}}>{selectedStudent.name} · Detailed Progress</h3><p style={{margin:0,color:'#64748b',fontSize:13}}>{getClassLabel(className)} {selectedStudent.section||''} · {selectedSubject?.subjectName||''} · {selectedStudentProgress?.percent||0}%</p></div><button style={soft} onClick={()=>{setSelectedStudent(null);setEditingRemark(null);setRemarkText('');}}>Close</button></div>
-   {chapters.map(ch=><div key={ch.title} style={{border:'1px solid #e2e8f0',borderRadius:9,padding:11,marginTop:10}}><b>{ch.title}</b>{(ch.topics||[]).map(topic=>{const checked=topicMapFor(entryFor(selectedStudent.id))[ch.title]?.[topic]===true;return <label key={topic} style={{display:'flex',gap:8,alignItems:'center',padding:'7px 0',borderTop:'1px solid #f1f5f9',fontSize:13}}><input type="checkbox" checked={checked} disabled={busy||(!isAdmin&&!isTeacher)} onChange={e=>saveTopic(selectedStudent,ch.title,topic,e.target.checked)}/><span style={{flex:1}}>{topic}</span><small style={{color:checked?'#15803d':'#b45309'}}>{checked?'Completed':'Pending'}</small></label>})}</div>)}
-   <div style={{marginTop:14}}><h4 style={{margin:'0 0 8px'}}>Remarks</h4>{studentRemarks(selectedStudent.id).map(r=><div key={r.id} style={{border:'1px solid #e2e8f0',borderRadius:8,padding:10,marginBottom:7}}><div style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><b>{r.byName||r.kind||'Staff'} <small style={{fontWeight:400,color:'#64748b'}}>· {r.kind||''}</small></b>{isAdmin&&<div style={{display:'flex',gap:5}}><button style={soft} onClick={()=>{setEditingRemark(r);setRemarkText(r.text||'');}}>Edit</button><button style={danger} onClick={()=>deleteRemark(r)}>Delete</button></div>}</div><p style={{margin:'6px 0 0',whiteSpace:'pre-wrap'}}>{r.text}</p></div>)}
-    <form onSubmit={addRemark} style={{display:'grid',gap:8,marginTop:10}}><textarea style={field} rows="3" value={remarkText} onChange={e=>setRemarkText(e.target.value)} placeholder={editingRemark?'Edit remark':'Add a teacher / admin remark…'} required/><div style={{display:'flex',gap:7,flexWrap:'wrap'}}><button style={btn} disabled={busy||!remarkText.trim()}>{busy?'Saving…':editingRemark?'Update Remark':'Add Remark'}</button>{editingRemark&&<button type="button" style={soft} onClick={()=>{setEditingRemark(null);setRemarkText('');}}>Cancel Edit</button>}</div></form>
+   <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:10,marginTop:14}}>
+    <label>Academic Session<select style={field} value={sessionId} onChange={e=>setSessionId(e.target.value)}>{sessions.map(s=><option key={s.id} value={s.id}>{s.name||s.sessionName||s.id}</option>)}</select></label>
+    <label>Class<select style={field} value={className} onChange={e=>setClassName(e.target.value)}>{availableClasses.map(c=><option key={c} value={c}>{getClassLabel(c)}</option>)}</select></label>
    </div>
+   <div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:14}}>
+    {[['students','1. Student Report'],['chapters','2. Chapter Report'],['teaching','3. Teaching Report']].map(([v,l])=><button key={v} style={reportMode===v?btn:soft} onClick={()=>{setReportMode(v);setSelectedStudent(null);setSelectedDetail(null);}}>{l}</button>)}
+   </div>
+  </div>
+
+  {reportMode==='students'&&<div style={panel}>
+   <div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap',alignItems:'center'}}><div><h3 style={{margin:'0 0 4px'}}>Student Report · {getClassLabel(className)}</h3><p style={{margin:0,color:'#64748b',fontSize:13}}>Class ke har student ka all-subject topic completion percentage.</p></div>{actionButtons(`${getClassLabel(className)} Student Report`,getClassText(className),`${className}-Student-Report.pdf`)}</div>
+   <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:10,margin:'12px 0'}}><label>Minimum Progress<select style={field} value={percentFilter} onChange={e=>setPercentFilter(e.target.value)}>{[0,20,40,60,80,100].map(v=><option key={v} value={v}>{v===0?'All Students':`${v}% and above`}</option>)}</select></label><label>Search Student<input style={field} value={search} onChange={e=>setSearch(e.target.value)} placeholder="Name / admission no."/></label></div>
+   <p><b>Total students:</b> {activeStudents.length} · <b>Matching:</b> {filteredStudents.length}</p>
+   <div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse',fontSize:13}}><thead><tr>{['Student','Admission No.','Topics Done','Overall %','Actions'].map(x=><th key={x} style={{padding:9,textAlign:'left',borderBottom:'1px solid #e2e8f0'}}>{x}</th>)}</tr></thead><tbody>{filteredStudents.map(st=>{const pr=studentOverall(st),txt=getStudentText(st);return <tr key={st.id}><td style={{padding:9,borderBottom:'1px solid #eee'}}><b>{st.name}</b></td><td>{st.admissionNo||'—'}</td><td>{pr.done}/{pr.total}</td><td><b>{pr.percent}%</b></td><td><div style={{display:'flex',gap:5,flexWrap:'wrap'}}><button style={soft} onClick={()=>setSelectedStudent(st)}>Open</button><button style={soft} onClick={()=>shareText('Student Report',txt)}>Share</button><button style={soft} onClick={()=>makePdf(txt,`${safe(st.name)}-Report.pdf`)}>PDF</button><button style={soft} onClick={()=>copyText(txt)}>Copy</button><button style={soft} onClick={()=>printText('Student Report',txt)}>Print</button></div></td></tr>;})}{!filteredStudents.length&&<tr><td colSpan="5" style={{padding:16,textAlign:'center'}}>No students found for this filter.</td></tr>}</tbody></table></div>
   </div>}
-  <div style={panel}><h3 style={{marginTop:0}}>PDF / Print Page Setup</h3><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(140px,1fr))',gap:10}}><label>Paper Size<select style={field} value={paper} onChange={e=>setPaper(e.target.value)}><option>A4</option><option>A5</option><option>Letter</option></select></label><label>Orientation<select style={field} value={orientation} onChange={e=>setOrientation(e.target.value)}><option>Portrait</option><option>Landscape</option></select></label><label>Margins<select style={field} value={margin} onChange={e=>setMargin(e.target.value)}><option>Normal</option><option>Narrow</option><option>Wide</option></select></label></div><div style={{display:'flex',gap:12,flexWrap:'wrap',marginTop:10}}><label><input type="checkbox" checked={showHeader} onChange={e=>setShowHeader(e.target.checked)}/> School Header</label><label><input type="checkbox" checked={showFooter} onChange={e=>setShowFooter(e.target.checked)}/> Footer / Date</label><label><input type="checkbox" checked={showSignatures} onChange={e=>setShowSignatures(e.target.checked)}/> Signature Lines</label></div><p style={{fontSize:12,color:'#64748b'}}>PDF download aur direct PDF sharing supported devices par available hai. Print button browser print dialog kholta hai.</p></div>
+
+  {reportMode==='chapters'&&<div style={panel}>
+   <div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap',alignItems:'center'}}><div><h3 style={{margin:'0 0 4px'}}>Chapter & Topic Report · {getClassLabel(className)}</h3><p style={{margin:0,color:'#64748b',fontSize:13}}>Class ke kisi bhi subject ka chapter-wise aur topic-wise status.</p></div><label style={{minWidth:180}}>Subject<select style={field} value={subjectId} onChange={e=>setSubjectId(e.target.value)}>{classSubjects.map(s=><option key={s.id} value={s.id}>{s.subjectName}</option>)}</select></label></div>
+   {!selectedSubject?<p>No subject available for this class/session.</p>:(()=>{const plan=planFor(className,subjectId),items=topicsOf(plan),done=items.filter(t=>activeStudents.some(st=>{const en=entries.find(e=>e.studentId===st.id&&e.subjectId===subjectId);return topicMapFor(en)[t.chapter]?.[t.topic]===true;}));const txt=`${getClassLabel(className)} · ${selectedSubject.subjectName}\n${(plan?.chapters||[]).map(ch=>`${ch.title}\n${(ch.topics||[]).map(t=>` - ${t}`).join('\n')}`).join('\n')}`;return <><p><b>Chapters:</b> {plan?.chapters?.length||0} · <b>Total Topics:</b> {items.length} · <b>Topics completed by at least one student:</b> {done.length}</p>{actionButtons('Chapter Report',txt,`${className}-${selectedSubject.subjectName}-Chapter-Report.pdf`)}{(plan?.chapters||[]).map((ch,ci)=><div key={`${ch.title}-${ci}`} style={{border:'1px solid #e2e8f0',borderRadius:9,padding:12,marginTop:12}}><b>Chapter {ci+1}: {ch.title}</b><div style={{marginTop:8}}>{(ch.topics||[]).map((topic,ti)=>{const count=activeStudents.filter(st=>{const en=entries.find(e=>e.studentId===st.id&&e.subjectId===subjectId);return topicMapFor(en)[ch.title]?.[topic]===true;}).length;return <div key={`${topic}-${ti}`} style={{padding:'8px 0',borderTop:'1px solid #f1f5f9',display:'flex',justifyContent:'space-between',gap:8}}><span>{topic}</span><small>{count}/{activeStudents.length} students complete</small></div>;})}</div></div>)}</>;})()}
+  </div>}
+
+  {reportMode==='teaching'&&<div style={panel}>
+   <div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap',alignItems:'center'}}><div><h3 style={{margin:'0 0 4px'}}>Teacher Teaching Coverage · {getClassLabel(className)}</h3><p style={{margin:0,color:'#64748b',fontSize:13}}>Total syllabus topics, teacher-covered topics, remaining topics aur coverage percentage.</p></div>{actionButtons(`${getClassLabel(className)} Teaching Report`,getClassText(className),`${className}-Teaching-Report.pdf`)}</div>
+   {reportRows.map(row=>{const rowTeacherIds=row.plan.teacherIds||row.sub?.teacherIds||[];const rowTeacherNames=row.plan.teacherNames||row.sub?.teacherNames||[];const rowTeacherOptions=rowTeacherIds.map((id,i)=>({id,name:rowTeacherNames[i]||`Teacher ${i+1}`}));const txt=`${getClassLabel(className)} · ${row.sub?.subjectName||row.plan.subjectName}\nCovered ${row.covered.length}/${row.all.length} (${row.percent}%)\n${row.all.map(t=>`${row.covered.some(c=>c.chapter===t.chapter&&c.topic===t.topic)?'Taught':'Remaining'} — ${t.chapter}: ${t.topic} — ${coverage.find(c=>c.className===className&&c.subjectId===row.plan.subjectId&&c.chapter===t.chapter&&c.topic===t.topic)?.teacherName||'—'}`).join('\n')}`;return <div key={row.plan.id} style={{border:'1px solid #e2e8f0',borderRadius:9,padding:12,marginTop:12}}><div style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><div><b>{row.sub?.subjectName||row.plan.subjectName}</b><p style={{margin:'5px 0',fontSize:13,color:'#64748b'}}>Teachers: {(row.plan.teacherNames||row.sub?.teacherNames||row.teacherNames||[]).join(', ')||'Not assigned'}</p><b>{row.covered.length}/{row.all.length} topics · {row.percent}% covered · {row.remaining} remaining</b>{(row.plan.teacherNames||row.sub?.teacherNames||[]).map((nm,idx)=>{const tid=(row.plan.teacherIds||row.sub?.teacherIds||[])[idx];const count=coverage.filter(c=>c.planId===row.plan.id&&c.teacherId===tid&&c.covered).length;return <div key={`${tid||nm}`} style={{fontSize:12,color:'#475569',marginTop:3}}>{nm}: {count}/{row.all.length} topics ({pct(count,row.all.length)}%)</div>;})}</div><button style={soft} onClick={()=>{setSelectedDetail({title:row.sub?.subjectName||row.plan.subjectName,plan:row.plan});if(!isTeacher)setCoverageTeacherId(rowTeacherOptions[0]?.id||'');}}>Open Details</button></div><div style={{height:8,background:'#e2e8f0',borderRadius:9,margin:'10px 0'}}><div style={{width:`${row.percent}%`,height:8,background:'#16a34a',borderRadius:9}}/></div>{selectedDetail?.plan?.id===row.plan.id&&<div style={{marginTop:10}}>{!isTeacher&&<label style={{display:'block',maxWidth:300,fontSize:13,fontWeight:650,margin:'8px 0'}}>Teacher whose coverage is being updated<select style={field} value={coverageTeacherId} onChange={e=>setCoverageTeacherId(e.target.value)}>{rowTeacherOptions.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>}{actionButtons('Subject Teaching Detail',txt,`${className}-${row.sub?.subjectName||'Subject'}-Teaching.pdf`)}{row.all.map(item=>{const cov=coverage.find(c=>c.planId===row.plan.id&&c.chapter===item.chapter&&c.topic===item.topic&&c.teacherId===(isTeacher?teacherId:coverageTeacherId));return <label key={`${item.chapter}-${item.topic}`} style={{display:'flex',gap:8,alignItems:'center',padding:'8px 0',borderTop:'1px solid #f1f5f9'}}><input type="checkbox" checked={!!cov?.covered} disabled={busy||(!isAdmin&&!isTeacher)} onChange={e=>saveCoverage(row.plan,item,e.target.checked)}/><span style={{flex:1}}><b>{item.chapter}</b> — {item.topic}<small style={{display:'block',color:'#64748b'}}>Teacher: {cov?.teacherName||'Not marked'} · {cov?.covered?'Taught':'Remaining'}</small></span></label>;})}</div>}</div>;})}
+   {!reportRows.length&&<p>No subject/syllabus plans found for this class.</p>}
+   <p style={{fontSize:12,color:'#64748b',marginTop:12}}>Teacher coverage ko teacher ya admin checkbox se mark karega. Student progress se teaching coverage automatically calculate nahi hoti.</p>
+  </div>}
+
+  {selectedStudent&&<div style={{...panel,border:'2px solid #bfdbfe'}}><div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap'}}><div><h3 style={{margin:'0 0 4px'}}>{selectedStudent.name} · Complete Student Biodata</h3><p style={{margin:0,color:'#64748b'}}>{getClassLabel(selectedStudent.className)} · {studentOverall(selectedStudent).percent}% overall</p></div><button style={soft} onClick={()=>setSelectedStudent(null)}>Close</button></div>{actionButtons('Student Complete Report',getStudentText(selectedStudent),`${safe(selectedStudent.name)}-Complete-Report.pdf`)}{plans.filter(p=>p.className===selectedStudent.className).map(plan=>{const sub=subjectFor(plan.subjectId),pr=progressFor(selectedStudent,plan),en=entries.find(e=>e.studentId===selectedStudent.id&&e.subjectId===plan.subjectId);return <div key={plan.id} style={{border:'1px solid #e2e8f0',borderRadius:8,padding:10,marginTop:10}}><b>{sub?.subjectName||plan.subjectName} — {pr.percent}% ({pr.done}/{pr.total})</b>{(plan.chapters||[]).map(ch=><div key={ch.title} style={{marginTop:8}}><b>{ch.title}</b>{(ch.topics||[]).map(topic=>{const checked=topicMapFor(en)[ch.title]?.[topic]===true;return <label key={topic} style={{display:'flex',gap:8,padding:'6px 0',borderTop:'1px solid #f1f5f9'}}><input type="checkbox" checked={checked} disabled={busy||(!isAdmin&&!isTeacher)} onChange={e=>saveTopic(selectedStudent,plan,ch.title,topic,e.target.checked)}/><span style={{flex:1}}>{topic}</span><small style={{color:checked?'#15803d':'#b45309'}}>{checked?'Complete':'Pending'}</small></label>;})}</div>)}</div>;})}<h4>Remarks</h4>{studentRemarks(selectedStudent.id).map(r=><p key={r.id}><b>{r.byName||r.kind}:</b> {r.text}</p>)}<form onSubmit={addRemark} style={{display:'grid',gap:8}}><textarea style={field} rows="2" value={remarkText} onChange={e=>setRemarkText(e.target.value)} placeholder="Add teacher/admin remark" required/><button style={btn} disabled={busy}>Save Remark</button></form></div>}
+
+  <div style={panel}><h3 style={{marginTop:0}}>Page Setup · PDF / Print</h3><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(140px,1fr))',gap:10}}><label>Paper Size<select style={field} value={paper} onChange={e=>setPaper(e.target.value)}><option>A4</option><option>A5</option><option>Letter</option></select></label><label>Orientation<select style={field} value={orientation} onChange={e=>setOrientation(e.target.value)}><option>Portrait</option><option>Landscape</option></select></label><label>Margins<select style={field} value={margin} onChange={e=>setMargin(e.target.value)}><option>Normal</option><option>Narrow</option><option>Wide</option></select></label></div><div style={{display:'flex',gap:12,flexWrap:'wrap',marginTop:10}}><label><input type="checkbox" checked={showHeader} onChange={e=>setShowHeader(e.target.checked)}/> School Header</label><label><input type="checkbox" checked={showFooter} onChange={e=>setShowFooter(e.target.checked)}/> Footer / Date</label><label><input type="checkbox" checked={showSignatures} onChange={e=>setShowSignatures(e.target.checked)}/> Signature Lines</label></div><p style={{fontSize:12,color:'#64748b'}}>Page Setup settings apply to individual student, selected class and subject/teaching reports.</p></div>
  </section>;
 }
