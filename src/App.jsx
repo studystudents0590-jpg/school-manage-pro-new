@@ -125,6 +125,12 @@ export default function App(){
     await setDoc(doc(db,'users',current.uid),{role:'teacher',teacherId:teacherDoc.id,schoolId:td.schoolId,schoolName:p.schoolName,displayName:p.displayName,email:current.email,createdAt:serverTimestamp()});
    }
    if(!['superadmin','schooladmin','teacher','parent'].includes(p.role)) throw new Error('This account has no permitted role.');
+   // Block all normal school users when their school is not Active.
+   if(p.role!=='superadmin') {
+    if(!p.schoolId) throw new Error('This account is not linked to a school. Contact the School Admin.');
+    const accessSchool=await getDoc(doc(db,'schools',p.schoolId));
+    if(!accessSchool.exists()||accessSchool.data().status!=='Active') throw new Error('This school is currently blocked or inactive. Contact the App Owner.');
+   }
    const selectedRole=selectedLoginRoleRef.current;
    const roleMatches=selectedRole==='appowner'?(p.role==='superadmin'&&current.uid===APP_OWNER_UID):p.role===selectedRole;
    if(!roleMatches) throw new Error('This account is not registered as '+({appowner:'App Owner',schooladmin:'School Admin',teacher:'Teacher',parent:'Parent'}[selectedRole]||'the selected role')+'. Please choose the correct role above.');
