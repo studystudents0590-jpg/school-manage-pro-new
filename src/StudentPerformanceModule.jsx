@@ -168,10 +168,6 @@ export default function StudentPerformanceModule({schoolId,schoolName,profile,st
     </form><h4>Saved Teaching Plans · {getClassLabel(className)}</h4>
     {teachingPlans.filter(p=>p.className===className).map(p=>{const txt=`${getClassLabel(p.className)} · ${p.subjectName}\\n${p.frequency}: ${p.startDate} to ${p.endDate} · ${p.time}\\n${p.topicPlan}\\n${p.notes||''}\\nTeacher: ${p.teacherName}`;return <div key={p.id} style={{border:'1px solid #e2e8f0',borderRadius:9,padding:11,marginTop:8}}><b>{p.subjectName} · {p.frequency}</b><p>{p.startDate} – {p.endDate} · {p.time}</p><p style={{whiteSpace:'pre-wrap'}}>{p.topicPlan}</p><small>Teacher: {p.teacherName} · {p.status}</small><div style={{marginTop:8}}>{actionButtons('Teaching Plan',txt,`Teaching-Plan-${p.id}.pdf`)}</div></div>;})}</>}
     {academicSection==='tests'&&<>
-     <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:12}}>
-      <button style={testView==='planner'?btn:soft} onClick={()=>setTestView('planner')}>Test Planner & Question Paper</button>
-      <button style={testView==='reports'?btn:soft} onClick={()=>setTestView('reports')}>Test Reports & Results</button>
-     </div>
      {testView==='reports'&&<div style={{border:'1px solid #dbeafe',borderRadius:10,padding:12,marginBottom:14}}>
       <h4 style={{marginTop:0}}>Test Reports – Subject Wise / Class Wise</h4>
       <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:10}}>
