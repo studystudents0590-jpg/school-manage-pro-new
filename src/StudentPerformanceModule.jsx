@@ -38,7 +38,9 @@ export default function StudentPerformanceModule({schoolId,schoolName,profile,st
     getDocs(query(collection(db,'syllabusPlans'),where('schoolId','==',schoolId))),
     getDocs(query(collection(db,'studentPerformanceEntries'),where('schoolId','==',schoolId),where('sessionId','==',sessionId))),
     getDocs(query(collection(db,'studentPerformanceRemarks'),where('schoolId','==',schoolId))),
-    getDoc(doc(db,'academicSessions',sessionId))
+    getDoc(doc(db,'academicSessions',sessionId)),
+    getDocs(query(collection(db,'academicTeachingPlans'),where('schoolId','==',schoolId),where('sessionId','==',sessionId))),
+    getDocs(query(collection(db,'academicTests'),where('schoolId','==',schoolId),where('sessionId','==',sessionId)))
    ]);if(!live)return;
    const schedule=sessionSnap.exists()?sessionSnap.data()?.studentProgressUpdateSettings||{}:{};
    setUpdateFrequency(schedule.frequency||'Daily');setUpdateDeadline(schedule.deadline||'17:00');setCustomDueDate(schedule.customDueDate||'');
