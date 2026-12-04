@@ -60,7 +60,11 @@ exports.manageParentAccount=onCall(async(request)=>{
   const profile=profileSnap.data()||{};
   if(profile.role!=='parent'||profile.schoolId!==schoolId)throw new HttpsError('permission-denied','This Parent Login does not belong to this school.');
   try{authUser=await admin.auth().updateUser(uid,{email,password,emailVerified:true,disabled:false});}
-  catch(e){if(e.code==='auth/email-already-exists')throw new HttpsError('already-exists','This mobile number is already used by another Parent Login.');throw new HttpsError('internal','Could not reset Parent Login. '+e.message);}
+  catch(e){
+   console.error('Parent Auth password reset failed:',{uid,schoolId,errorCode:e?.code||null,errorMessage:e?.message||String(e)});
+   if(e.code==='auth/email-already-exists')throw new HttpsError('already-exists','This mobile number is already used by another Parent Login.');
+   throw new HttpsError('internal','Could not reset Parent Login. '+(e?.message||'Unknown Firebase Authentication error.'));
+  }
  }else{
   try{
    authUser=await admin.auth().getUserByEmail(email);uid=authUser.uid;
@@ -71,7 +75,10 @@ exports.manageParentAccount=onCall(async(request)=>{
   }catch(e){
    if(e instanceof HttpsError)throw e;
    if(e.code==='auth/user-not-found'){try{authUser=await admin.auth().createUser({email,password,emailVerified:true,disabled:false,displayName:'Parent'});uid=authUser.uid;}catch(createError){throw new HttpsError('internal','Could not create Parent Login. '+createError.message);}}
-   else throw new HttpsError('internal','Could not find or create Parent Login. '+e.message);
+   else {
+    console.error('Parent Auth account lookup/create failed:',{phone,schoolId,errorCode:e?.code||null,errorMessage:e?.message||String(e)});
+    throw new HttpsError('internal','Could not find or create Parent Login. '+(e?.message||'Unknown Firebase Authentication error.'));
+   }
   }
  }
  const batch=db.batch();
@@ -81,8 +88,17 @@ exports.manageParentAccount=onCall(async(request)=>{
  studentRefs.forEach(ref=>updatesById.set(ref.id,ref));
  updatesById.forEach(ref=>batch.update(ref,{parentUid:uid,parentPhone:phone,parentEmail:email,parentLoginStatus:'Active',parentLinkedAt:admin.firestore.FieldValue.serverTimestamp()}));
  try{await batch.commit();}catch(e){if(!data.parentUid&&!studentSnaps.some(s=>s.data().parentUid)){try{await admin.auth().deleteUser(uid);}catch(_){}}throw new HttpsError('internal','Could not link the Parent Login to the selected student(s).');}
- await syncParentTimetables(uid,schoolId,studentSnaps);
- return {uid,phone,linkedChildren:studentIds.length,action};
+ // Timetable linking is supplementary. A missing Firestore composite index or
+ // timetable query issue must not turn a successfully-created Parent login into
+ // a failed admission save. Log the issue for later repair, but keep account setup successful.
+ try{
+  await syncParentTimetables(uid,schoolId,studentSnaps);
+ }catch(syncError){
+  console.error('Parent account created and linked, but timetable sync failed:',{
+   uid,schoolId,studentIds,errorCode:syncError?.code||null,errorMessage:syncError?.message||String(syncError)
+  });
+ }
+ return {uid,phone,linkedChildren:studentIds.length,action,timetableSync:'attempted'};
 });
 
 // School Admin only: reset a parent's password. No self-service reset is exposed to parents.
