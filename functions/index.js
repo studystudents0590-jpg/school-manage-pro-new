@@ -34,16 +34,23 @@ exports.manageParentAccount=onCall(async(request)=>{
  const data=request.data||{};
  const {action='createOrUpdate',schoolId,password}=data;
  const phone=normalizePhone(data.phone);
- const studentIds=Array.isArray(data.studentIds)?[...new Set(data.studentIds)]:[];
+ const studentIds=Array.isArray(data.studentIds)?[...new Set(data.studentIds.filter(id=>typeof id==='string'&&id.trim()).map(id=>id.trim()))]:[];
  if(typeof schoolId!=='string'||!schoolId)throw new HttpsError('invalid-argument','School is required.');
  const caller=await verifySchoolAdmin(request,schoolId);
- if(phone.length<12||phone.length>15)throw new HttpsError('invalid-argument','Enter a valid parent mobile number.');
+ if(!/^(91)?[6-9]\d{9}$/.test(phone))throw new HttpsError('invalid-argument','Enter a valid 10-digit Indian parent mobile number.');
  if(typeof password!=='string'||password.length<6)throw new HttpsError('invalid-argument','Password must contain at least 6 characters.');
  if(!studentIds.length)throw new HttpsError('invalid-argument','Select at least one student.');
  const studentRefs=studentIds.map(id=>db.collection('students').doc(id));
  const studentSnaps=await Promise.all(studentRefs.map(ref=>ref.get()));
  if(studentSnaps.some(s=>!s.exists||s.data().schoolId!==schoolId))throw new HttpsError('failed-precondition','Every selected student must belong to this school.');
- let uid=data.parentUid||studentSnaps.find(s=>s.data().parentUid)?.data().parentUid||null;
+ // A single Parent Login must never silently take over children already
+ // linked to different Parent accounts. Reject mixed or conflicting links.
+ const existingParentUids=[...new Set(studentSnaps.map(s=>s.data().parentUid).filter(Boolean))];
+ if(existingParentUids.length>1)throw new HttpsError('failed-precondition','Selected students are linked to different Parent accounts. Select children of the same parent or contact the School Admin.');
+ let uid=data.parentUid||existingParentUids[0]||null;
+ if(data.parentUid && existingParentUids.some(existingUid=>existingUid!==data.parentUid)){
+  throw new HttpsError('permission-denied','One or more selected students are already linked to another Parent Login.');
+ }
  const email=parentEmail(phone);
  let authUser=null;
  if(uid){
@@ -87,7 +94,8 @@ exports.resetParentPassword=onCall(async(request)=>{
  const profile=profileSnap.data()||{};
  if(!profileSnap.exists||profile.role!=='parent'||profile.schoolId!==schoolId)throw new HttpsError('permission-denied','This Parent Login does not belong to your school.');
  const linkedStudents=await db.collection('students').where('parentUid','==',parentUid).where('schoolId','==',schoolId).limit(1).get();
- const phone=normalizePhone(profile.phone||(linkedStudents.empty?'':(linkedStudents.docs[0].data().parentPhone||linkedStudents.docs[0].data().phone)));
+ if(linkedStudents.empty)throw new HttpsError('failed-precondition','No student is currently linked to this Parent Login.');
+ const phone=normalizePhone(profile.phone||(linkedStudents.docs[0].data().parentPhone||linkedStudents.docs[0].data().phone));
  if(phone.length<12||phone.length>15)throw new HttpsError('failed-precondition','Parent mobile number is missing. Edit the student admission form, enter the parent mobile number, and reset the password there.');
  const updates={password,disabled:false,email:parentEmail(phone)};
  await admin.auth().updateUser(parentUid,updates);
