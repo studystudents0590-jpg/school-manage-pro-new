@@ -1,4 +1,5 @@
 const {onCall,HttpsError}=require('firebase-functions/v2/https');
+const {onDocumentUpdated}=require('firebase-functions/v2/firestore');
 const admin=require('firebase-admin');
 admin.initializeApp();
 const db=admin.firestore();
@@ -119,4 +120,34 @@ exports.createParentAccount=onCall(async(request)=>{
  try{await batch.commit();}catch(e){await admin.auth().deleteUser(user.uid);throw new HttpsError('internal','Could not link selected children. No account was retained.');}
  await syncParentTimetables(user.uid,schoolId,snaps);
  return {uid:user.uid,email:user.email,linkedChildren:studentIds.length};
+});
+
+// Disable normal accounts when a school becomes inactive. Only accounts
+// disabled by this trigger are re-enabled on restore; manually disabled users
+// remain disabled. Firestore data is never deleted.
+exports.syncSchoolAccountAccess=onDocumentUpdated('schools/{schoolId}',async(event)=>{
+ const before=event.data?.before?.data()||{};
+ const after=event.data?.after?.data()||{};
+ if(before.status===after.status)return null;
+ const shouldDisable=after.status!=='Active';
+ const users=await db.collection('users').where('schoolId','==',event.params.schoolId).get();
+ for(const userDoc of users.docs){
+  const profile=userDoc.data()||{};
+  if(!['schooladmin','teacher','parent'].includes(profile.role))continue;
+  try{
+   const authUser=await admin.auth().getUser(userDoc.id);
+   if(shouldDisable){
+    if(!authUser.disabled){
+     await admin.auth().updateUser(userDoc.id,{disabled:true});
+     await userDoc.ref.set({schoolAccessDisabledBySystem:true,schoolAccessDisabledAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+    }
+   }else if(profile.schoolAccessDisabledBySystem===true){
+    await admin.auth().updateUser(userDoc.id,{disabled:false});
+    await userDoc.ref.set({schoolAccessDisabledBySystem:admin.firestore.FieldValue.delete(),schoolAccessDisabledAt:admin.firestore.FieldValue.delete()},{merge:true});
+   }
+  }catch(error){
+   if(error.code!=='auth/user-not-found')console.error('Could not sync school account access',userDoc.id,error);
+  }
+ }
+ return null;
 });
