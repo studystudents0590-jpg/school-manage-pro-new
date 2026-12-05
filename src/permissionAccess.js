@@ -1,8 +1,9 @@
 // Shared permission resolver for the existing Role & Permissions settings.
-// Individual-user values override role defaults, including explicit false values.
+// Individual user values override role defaults, including explicit false values.
 const MODULE_ALIASES = {
   'Admission': 'Students',
   'Examinations': 'Results & Report Cards',
+  'Fee Collection': 'Fee Collection',
   'Fee Structure': 'Fee Collection',
   'Fee Dues': 'Student Ledger',
   'Fee Receipts': 'Fee Collection',
@@ -18,54 +19,41 @@ const DEFAULT_VIEW = {
   student: ['Dashboard','Attendance','Results & Report Cards','Homework','Timetable','Notices'],
 };
 
-const normalized = value => String(value || '').trim().toLowerCase();
-function findKey(object, wanted) {
-  if (!object || typeof object !== 'object') return undefined;
-  if (Object.prototype.hasOwnProperty.call(object, wanted)) return wanted;
-  const target = normalized(wanted);
-  return Object.keys(object).find(key => normalized(key) === target);
-}
-function readAction(entry, action) {
-  const key = findKey(entry, action);
-  return key === undefined ? { found: false, value: undefined } : { found: true, value: entry[key] };
+export function permissionModuleName(name) {
+  return MODULE_ALIASES[name] || name;
 }
 
-export function permissionModuleName(name) {
-  const alias = MODULE_ALIASES[name];
-  if (alias) return alias;
-  const target = normalized(name);
-  const aliasKey = Object.keys(MODULE_ALIASES).find(key => normalized(key) === target);
-  return aliasKey ? MODULE_ALIASES[aliasKey] : name;
+function readView(entry) {
+  if (!entry || typeof entry !== 'object') return undefined;
+  if (Object.prototype.hasOwnProperty.call(entry, 'View')) return entry.View === true;
+  if (Object.prototype.hasOwnProperty.call(entry, 'view')) return entry.view === true;
+  return undefined;
 }
 
 export function canAccessModule({ role, moduleName, permissionDoc, uid, legacyTeacherPermissions }) {
-  const normalizedRole = normalized(role);
-  if (!normalizedRole || normalizedRole === 'superadmin' || normalizedRole === 'schooladmin') return true;
-  if (!permissionDoc || permissionDoc.__loadError === true) return false;
+  if (!role || role === 'superadmin' || role === 'schooladmin') return true;
+  if (permissionDoc?.__loadError === true) return false;
 
   const key = permissionModuleName(moduleName);
-  const rolesKey = findKey(permissionDoc.roles, normalizedRole);
-  const usersKey = uid ? findKey(permissionDoc.users, uid) : undefined;
-  const rolePermissions = rolesKey ? permissionDoc.roles[rolesKey] : undefined;
-  const userRecord = usersKey ? permissionDoc.users[usersKey] : undefined;
-  const userPermissions = userRecord?.permissions;
-  const userModuleKey = findKey(userPermissions, key);
-  const roleModuleKey = findKey(rolePermissions, key);
-  const userEntry = userModuleKey ? userPermissions[userModuleKey] : undefined;
-  const roleEntry = roleModuleKey ? rolePermissions[roleModuleKey] : undefined;
+  const roleKey = String(role).toLowerCase();
+  const roles = permissionDoc?.roles || permissionDoc?.rolePermissions || {};
+  const users = permissionDoc?.users || permissionDoc?.individualUsers || {};
+  const userRecord = users?.[uid];
+  const userPermissions = userRecord?.permissions || userRecord;
+  const rolePermissions = roles?.[roleKey] || roles?.[roleKey[0]?.toUpperCase()+roleKey.slice(1)];
 
-  // An explicit individual setting always wins, even when it is false.
-  const individualView = readAction(userEntry, 'View');
-  if (individualView.found) return individualView.value === true;
+  // Explicit individual View settings take precedence, including false.
+  const userView = readView(userPermissions?.[key]);
+  if (userView !== undefined) return userView;
 
-  const roleView = readAction(roleEntry, 'View');
-  if (roleView.found) return roleView.value === true;
+  // Role-level View settings are used when no individual override exists.
+  const roleView = readView(rolePermissions?.[key]);
+  if (roleView !== undefined) return roleView;
 
-  // Preserve legacy teacher module permissions while school settings migrate.
-  if (normalizedRole === 'teacher') {
-    return legacyTeacherPermissions?.[moduleName] === true || legacyTeacherPermissions?.[key] === true;
-  }
+  // Preserve legacy teacher permissions while the school migrates settings.
+  if (roleKey === 'teacher') return legacyTeacherPermissions?.[moduleName] === true || legacyTeacherPermissions?.[key] === true;
 
-  // Defaults apply only when neither role nor individual settings explicitly set View.
-  return (DEFAULT_VIEW[normalizedRole] || []).some(item => normalized(item) === normalized(key));
+  // If no setting exists for this module yet, retain the safe read-only role template.
+  // A saved explicit false is never overridden by this fallback.
+  return (DEFAULT_VIEW[roleKey] || []).includes(key);
 }
