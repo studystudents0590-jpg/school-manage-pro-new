@@ -25,6 +25,7 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
  },[students,teacherClasses,isTeacher]);
  const subjects=useMemo(()=>{const rows=schoolSubjects.filter(x=>x.className===form.className&&(x.status||'Active')==='Active'&&(!activeSession||x.sessionId===activeSession.id||x.sessionName===activeSession.name));const names=[...new Set(rows.map(x=>String(x.subjectName||'').trim()).filter(Boolean))];return isTeacher&&teacherSubjects.length?names.filter(n=>teacherSubjects.includes(n)):names;},[schoolSubjects,form.className,activeSession,isTeacher,teacherSubjects]);
  useEffect(()=>{if(!schoolId){setSchoolSubjects([]);setActiveSession(null);return;}
+  if(isParent){setSchoolSubjects([]);setActiveSession(null);return;}
   if(isTeacher&&!teacherClasses.length){setSchoolSubjects([]);return;}
   const subjectQuery=isTeacher?query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('className','in',teacherClasses.slice(0,30))):query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId));
   const unSubjects=onSnapshot(subjectQuery,snap=>setSchoolSubjects(snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType)),e=>setError(err(e)));
@@ -33,7 +34,7 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
  },[schoolId,isTeacher,teacherClasses.join('|')]);
  useEffect(()=>{if(!schoolId){setAssignments([]);setLoading(false);return;}
   setLoading(true);
-  const q=query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId));
+  const q=isParent?query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId),where('parentUids','array-contains',uid),where('status','==','Active')):query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId));
   return onSnapshot(q,s=>{setAssignments(s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)));setLoading(false);},e=>{setError(err(e));setLoading(false);});
  },[schoolId]);
  useEffect(()=>{if(!schoolId||!isTeacher)return;
@@ -41,11 +42,11 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   return onSnapshot(q,s=>setTeachers(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(err(e)));
  },[schoolId,isTeacher]);
  useEffect(()=>{if(!isParent||!uid)return;
-  const q=query(collection(db,'students'),where('parentUid','==',uid));
+  const q=query(collection(db,'students'),where('schoolId','==',schoolId),where('parentUid','==',uid));
   return onSnapshot(q,s=>setLinked(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(err(e)));
  },[isParent,uid]);
  useEffect(()=>{if(!schoolId)return;
-  const q=query(collection(db,'homeworkSubmissions'),where('schoolId','==',schoolId));
+  const q=isParent?query(collection(db,'homeworkSubmissions'),where('schoolId','==',schoolId),where('parentUid','==',uid)):query(collection(db,'homeworkSubmissions'),where('schoolId','==',schoolId));
   return onSnapshot(q,s=>setSubs(s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.submittedAt?.seconds||0)-(a.submittedAt?.seconds||0))),e=>setError(err(e)));
  },[schoolId]);
  const visibleAssignments=useMemo(()=>{
@@ -74,7 +75,8 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
    let attachment={url:form.attachmentUrl||'',name:form.attachmentName||''};
    const file=document.getElementById('homework-assignment-file')?.files?.[0];
    if(file)attachment=await upload(file,'assignments');
-   const data={schoolId,schoolName:schoolName||profile?.schoolName||'',title:form.title.trim(),className:form.className,section:form.section,subject:form.subject,description:form.description.trim(),assignedDate:form.assignedDate,dueDate:form.dueDate,attachmentUrl:attachment.url,attachmentName:attachment.name,createdBy:uid,createdByName:profile?.displayName||profile?.name||'School Staff',createdByRole:isTeacher?'teacher':'admin',updatedAt:serverTimestamp()};
+   const parentUids=[...new Set(students.filter(st=>st.className===form.className&&(form.section==='All Sections'||!form.section||st.section===form.section)&&st.parentUid).map(st=>st.parentUid))];
+   const data={schoolId,schoolName:schoolName||profile?.schoolName||'',title:form.title.trim(),className:form.className,section:form.section,subject:form.subject,description:form.description.trim(),assignedDate:form.assignedDate,dueDate:form.dueDate,attachmentUrl:attachment.url,attachmentName:attachment.name,parentUids,createdBy:uid,createdByName:profile?.displayName||profile?.name||'School Staff',createdByRole:isTeacher?'teacher':'admin',updatedAt:serverTimestamp()};
    if(editing)await updateDoc(doc(db,'homeworkAssignments',editing.id),data);
    else await addDoc(collection(db,'homeworkAssignments'),{...data,status:'Active',createdAt:serverTimestamp()});
    setNotice(editing?'Homework updated.':'Homework assigned successfully.');reset();setTab('Assignments');
