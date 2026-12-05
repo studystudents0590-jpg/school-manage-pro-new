@@ -24,11 +24,15 @@ import HomeworkModule from './HomeworkModule.jsx';
 import StudentPerformanceModule from './StudentPerformanceModule.jsx';
 import { CLASS_LIST, getClassLabel, getClassOptionsWithLegacy, compareClasses } from './classSystem.js';
 
-// Prevent the startup screen from hanging forever when a Firebase request stalls.
-const withAuthTimeout = (promise, step, ms = 15000) => Promise.race([
- Promise.resolve(promise),
- new Promise((_, reject) => setTimeout(() => reject(new Error(step + ' timed out. Check your internet connection and Firebase configuration.')), ms))
-]);
+// Prevent startup from hanging while also clearing timeout handles as soon as
+// Firebase responds. This avoids leaving unnecessary timers after fast requests.
+const withAuthTimeout = (promise, step, ms = 15000) => new Promise((resolve, reject) => {
+ const timer = setTimeout(() => reject(new Error(step + ' timed out. Check your internet connection and Firebase configuration.')), ms);
+ Promise.resolve(promise).then(
+  value => { clearTimeout(timer); resolve(value); },
+  error => { clearTimeout(timer); reject(error); }
+ );
+});
 
 const groups = [
  {title:'Super Admin',icon:'👑',items:[['Dashboard','📊'],['Schools Management','🏫'],['School Admins','👨‍💼'],['Roles & Permissions','🔐'],['Subscription & Plans','💳'],['System Settings','⚙️']]},
@@ -101,9 +105,11 @@ export default function App(){
   if(registrationInProgress.current){setChecking(false);return;}
   if(!current){setUser(null);setProfile(null);setChecking(false);return;}
   let authStage='Loading account profile';
+  let p=null;
+  let verifiedSchoolData=null;
   try{
    let snap=await withAuthTimeout(getDoc(doc(db,'users',current.uid)),'Loading account profile');
-   let p=snap.exists()?snap.data():null;
+   p=snap.exists()?snap.data():null;
    if(p?.role==='teacher'){
     authStage='Verifying teacher record';
     if(!current.emailVerified) throw new Error('Please verify your email before using Teacher Login.');
@@ -114,7 +120,8 @@ export default function App(){
     authStage='Verifying school access';
     const schoolSnap=await withAuthTimeout(getDoc(doc(db,'schools',td.schoolId)),'Verifying teacher school');
     if(!schoolSnap.exists()||schoolSnap.data().status!=='Active') throw new Error('Your school is not active. Contact your School Admin.');
-    p={...p,...td,role:'teacher',teacherId:p.teacherId,schoolId:td.schoolId,schoolName:td.schoolName||schoolSnap.data().name||p.schoolName||'',displayName:td.name||p.displayName,email:current.email};
+    verifiedSchoolData=schoolSnap.data();
+    p={...p,...td,role:'teacher',teacherId:p.teacherId,schoolId:td.schoolId,schoolName:td.schoolName||verifiedSchoolData.name||p.schoolName||'',displayName:td.name||p.displayName,email:current.email};
    }
    // Recover registrations where Auth and the school record were created but the user profile write was interrupted.
    if(!p){
@@ -141,8 +148,13 @@ export default function App(){
    if(p.role!=='superadmin') {
     authStage='Checking whether the school is active';
     if(!p.schoolId) throw new Error('This account is not linked to a school. Contact the School Admin.');
-    const accessSchool=await withAuthTimeout(getDoc(doc(db,'schools',p.schoolId)),'Checking school access');
-    if(!accessSchool.exists()||accessSchool.data().status!=='Active') throw new Error('This school is currently blocked or inactive. Contact the App Owner.');
+    if(!verifiedSchoolData){
+     const accessSchool=await withAuthTimeout(getDoc(doc(db,'schools',p.schoolId)),'Checking school access');
+     if(!accessSchool.exists()||accessSchool.data().status!=='Active') throw new Error('This school is currently blocked or inactive. Contact the App Owner.');
+     verifiedSchoolData=accessSchool.data();
+    } else if(verifiedSchoolData.status!=='Active') {
+     throw new Error('This school is currently blocked or inactive. Contact the App Owner.');
+    }
    }
    const selectedRole=selectedLoginRoleRef.current;
    const roleMatches=selectedRole==='appowner'?(p.role==='superadmin'&&current.uid===APP_OWNER_UID):p.role===selectedRole;
@@ -151,12 +163,13 @@ export default function App(){
    if(p.role==='parent') {
     authStage='Checking Parent school profile';
     if(!p.schoolId) throw new Error('Parent account is not linked to a school. Contact your School Admin.');
-    const parentSchool=await withAuthTimeout(getDoc(doc(db,'schools',p.schoolId)),'Checking school access');
-    if(!parentSchool.exists()||parentSchool.data().status!=='Active') throw new Error('Your school is not active. Contact your School Admin.');
+    // The common school-access check above already verified this school's status.
+    // Reuse that result instead of making a duplicate Firestore read.
+    if(!verifiedSchoolData||verifiedSchoolData.status!=='Active') throw new Error('Your school is not active. Contact your School Admin.');
     authStage='Finding students linked to this Parent account';
     const linkedChildren=await withAuthTimeout(getDocs(query(collection(db,'students'),where('schoolId','==',p.schoolId),where('parentUid','==',current.uid))),'Finding linked children');
     if(linkedChildren.empty) throw new Error('No child is linked to this Parent Login. Contact your School Admin.');
-    p={...p,schoolName:p.schoolName||parentSchool.data().name||'',email:current.email||p.email||''};
+    p={...p,schoolName:p.schoolName||verifiedSchoolData.name||'',email:current.email||p.email||''};
    }
    setUser(current);setProfile(p);if(p?.role==='parent')setActive('Parent Portal');setAuthError('');
   }catch(e){setUser(null);setProfile(null);const detail=e?.code==='permission-denied'?'Missing or insufficient permissions.':(e.message||'Account verification failed.');setAuthError((p?.role==='parent'?'Parent login failed while '+authStage+': ':'')+detail);setChecking(false);try{await withAuthTimeout(signOut(auth),'Signing out invalid session',8000);}catch(signOutError){console.warn('Sign-out after account verification error:',signOutError);}}
