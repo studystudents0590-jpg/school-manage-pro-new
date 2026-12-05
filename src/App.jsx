@@ -101,6 +101,7 @@ export default function App(){
  const [profileEdit,setProfileEdit]=useState({name:'',city:'',phone:'',adminName:''});
  const [profileRequests,setProfileRequests]=useState([]),[myProfileRequests,setMyProfileRequests]=useState([]);
  const [permissionDoc,setPermissionDoc]=useState(null),[permissionDocLoading,setPermissionDocLoading]=useState(false);
+ const [linkedChildrenCount,setLinkedChildrenCount]=useState(null);
  const [profileRequestBusy,setProfileRequestBusy]=useState(false);
 
  useEffect(()=>onAuthStateChanged(auth,async current=>{
@@ -319,6 +320,15 @@ export default function App(){
   });
   return()=>stop();
  },[user?.uid,profile?.schoolId,profile?.role]);
+ useEffect(()=>{
+  if(profile?.role!=='parent'||!user?.uid||!profile?.schoolId){setLinkedChildrenCount(null);return;}
+  const q=query(collection(db,'students'),where('schoolId','==',profile.schoolId),where('parentUid','==',user.uid));
+  const stop=onSnapshot(q,snap=>setLinkedChildrenCount(snap.size),err=>{
+   console.warn('Linked children count could not be loaded:',err);
+   setLinkedChildrenCount(null);
+  });
+  return()=>stop();
+ },[profile?.role,profile?.schoolId,user?.uid]);
  const isSuper=profile?.role==='superadmin';
  const isTeacher=profile?.role==='teacher';
  const teacherPermissions=profile?.permissions||{};
@@ -345,7 +355,7 @@ export default function App(){
   catch(err){setAuthError(friendly(err));}finally{setProfileRequestBusy(false);}
  };
  const isParent=profile?.role==='parent';
-  const visible=useMemo(()=>{if(isParent){const items=[['Parent Portal','👨‍👩‍👧'],['Homework','📖']].filter(([name])=>canViewModule(name)&&name.toLowerCase().includes(queryText.toLowerCase()));return items.length?[{title:'Parent',icon:'👨‍👩‍👧',items}]:[];}return groups.map(g=>({...g,items:g.items.filter(([n])=>(!isTeacher||!!teacherPermissions[n])&&n.toLowerCase().includes(queryText.toLowerCase()))})).filter(g=>g.items.length);},[queryText,isTeacher,teacherPermissions,isParent,permissionDoc,permissionDocLoading,user?.uid,profile?.role]);
+  const visible=useMemo(()=>{const source=isParent?[{title:'Parent',icon:'👨‍👩‍👧',items:[['Parent Portal','👨‍👩‍👧'],['Homework','📖']]}]:groups;return source.map(g=>({...g,items:g.items.filter(([n])=>(!isTeacher||!!teacherPermissions[n])&&n.toLowerCase().includes(queryText.toLowerCase())&&canViewModule(n))})).filter(g=>g.items.length);},[queryText,isTeacher,teacherPermissions,isParent,permissionDoc,permissionDocLoading,profile?.role,user?.uid]);
  const addSchool=async e=>{
   e.preventDefault();
   try{await addDoc(collection(db,'schools'),{name:schoolForm.name.trim(),code:schoolForm.code.trim().toUpperCase(),city:schoolForm.city.trim(),status:'Active',createdAt:serverTimestamp()});setSchoolForm({name:'',code:'',city:''});setShowAddSchool(false);}
@@ -503,14 +513,14 @@ export default function App(){
        </div><div className="dash-welcome-art">🏫</div>
       </section>
       <div className="dash-kpis">
-       <div className="dash-kpi"><span className="kpi-icon blue">🏫</span><div><small>{isSuper?'Total Schools':isParent?'Linked Children':'Your School'}</small><strong>{isSuper?schools.filter(s=>!s.legacy&&!['Archived','Deleted'].includes(s.status)).length: isParent?'—':profile?.schoolName||mySchool?.name||'Active'}</strong></div></div>
+       <div className="dash-kpi"><span className="kpi-icon blue">🏫</span><div><small>{isSuper?'Total Schools':isParent?'Linked Children':'Your School'}</small><strong>{isSuper?schools.filter(s=>!s.legacy&&!['Archived','Deleted'].includes(s.status)).length: isParent?(linkedChildrenCount===null?'—':linkedChildrenCount):profile?.schoolName||mySchool?.name||'Active'}</strong></div></div>
        <div className="dash-kpi"><span className="kpi-icon green">👨‍🎓</span><div><small>{isSuper?'Total Students':isParent?'Homework & Updates':'Total Students'}</small><strong>{isSuper?Object.values(schoolStudentCounts).reduce((a,b)=>a+b,0):isParent?'View Portal':studentsLoading?'Loading…':students.length}</strong></div></div>
        <div className="dash-kpi"><span className="kpi-icon orange">📚</span><div><small>Management Categories</small><strong>{visible.length}</strong></div></div>
        <div className="dash-kpi"><span className="kpi-icon purple">🧩</span><div><small>Available Modules</small><strong>{visible.reduce((n,g)=>n+g.items.length,0)}</strong></div></div>
       </div>
       {isSuper&&<section className="workspace dash-school-overview"><div className="section-head"><div><h2>School-wise Student Overview</h2><p>Student counts are calculated separately using each school's School ID.</p></div><span>{schoolCountsLoading?'Updating counts…':`Total: ${Object.values(schoolStudentCounts).reduce((a,b)=>a+b,0)} students`}</span></div><div className="table-wrap"><table><thead><tr><th>School</th><th>School ID</th><th>Status</th><th>Students</th><th>Action</th></tr></thead><tbody>{schools.filter(s=>!s.legacy&&!['Archived','Deleted'].includes(s.status)).map(s=><tr key={s.id}><td>{s.name}</td><td style={{fontSize:12}}>{s.id}</td><td>{s.status}</td><td><b>{schoolStudentCounts[s.id]??'—'}</b></td><td><button style={secondary} onClick={()=>{setSchool(s.id);setActive('Students');}}>Open School</button></td></tr>)}{!schools.some(s=>!s.legacy&&!['Archived','Deleted'].includes(s.status))&&<tr><td colSpan="5">No online schools found.</td></tr>}</tbody></table></div></section>}
       <div className="dash-module-heading"><div><h2>Management Modules</h2><p>Search and open the tools available to your account.</p></div><label className="dash-search"><span>⌕</span><input value={queryText} onChange={e=>setQueryText(e.target.value)} placeholder="Search students, fees, attendance, modules…"/></label></div>
-      {visible.map((g,gi)=><section className="dash-category" key={g.title}><div className="dash-category-title"><span>{g.icon}</span><div><h3>{g.title}</h3><small>{g.items.length} modules available</small></div></div><div className="dash-module-grid">{g.items.filter(([n])=>(isSuper?true:isTeacher?!!teacherPermissions[n]&&!['Fee Collection','Fee Structure','Fee Dues','Student Ledger','Fee Receipts','Discount & Scholarship','Expenses','Financial Reports'].includes(n):isParent?['Parent Portal','Homework'].includes(n):!['Schools Management','School Admins','Roles & Permissions','Subscription & Plans','System Settings'].includes(n)) && canViewModule(n)).map(([n,ic])=><button className="dash-module" key={n} onClick={()=>{if(n==='Admission'){setStudentError('');setActive('Students');if(!isTeacher)openNewStudent();}else{setActive(n);}}}><span className="dash-module-icon">{ic}</span><span className="dash-module-text"><b>{n}</b><small>Open module <i>→</i></small></span></button>)}</div></section>)}
+      {visible.map((g,gi)=><section className="dash-category" key={g.title}><div className="dash-category-title"><span>{g.icon}</span><div><h3>{g.title}</h3><small>{g.items.length} modules available</small></div></div><div className="dash-module-grid">{g.items.filter(([n])=>(isSuper?true:isTeacher?!!teacherPermissions[n]&&!['Fee Collection','Fee Structure','Fee Dues','Student Ledger','Fee Receipts','Discount & Scholarship','Expenses','Financial Reports'].includes(n):isParent?['Parent Portal','Homework'].includes(n):!['Schools Management','School Admins','Roles & Permissions','Subscription & Plans','System Settings'].includes(n))).map(([n,ic])=><button className="dash-module" key={n} onClick={()=>{if(n==='Admission'){setStudentError('');setActive('Students');if(!isTeacher)openNewStudent();}else{setActive(n);}}}><span className="dash-module-icon">{ic}</span><span className="dash-module-text"><b>{n}</b><small>Open module <i>→</i></small></span></button>)}</div></section>)}
       {visible.length===0&&<div className="pending">No modules match your search. Try another keyword.</div>}
     </>:null}
     {active==='School Profile'&&!isSuper?<section className="workspace"><div className="section-head"><div><h2>School Profile</h2><p>Edit school details and send them to Super Admin for approval.</p></div></div>
