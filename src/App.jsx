@@ -93,15 +93,18 @@ export default function App(){
  useEffect(()=>onAuthStateChanged(auth,async current=>{
   if(registrationInProgress.current){setChecking(false);return;}
   if(!current){setUser(null);setProfile(null);setChecking(false);return;}
+  let authStage='Loading account profile';
   try{
    let snap=await getDoc(doc(db,'users',current.uid));
    let p=snap.exists()?snap.data():null;
    if(p?.role==='teacher'){
+    authStage='Verifying teacher record';
     if(!current.emailVerified) throw new Error('Please verify your email before using Teacher Login.');
     const teacherSnap=await getDoc(doc(db,'teachers',p.teacherId));
     if(!teacherSnap.exists()) throw new Error('Teacher record not found. Contact your School Admin.');
     const td=teacherSnap.data();
     if(td.teacherAuthUid!==current.uid || td.status!=='Active' || (td.email||'').toLowerCase()!==(current.email||'').toLowerCase()) throw new Error('Teacher login is not active or no longer linked. Contact your School Admin.');
+    authStage='Verifying school access';
     const schoolSnap=await getDoc(doc(db,'schools',td.schoolId));
     if(!schoolSnap.exists()||schoolSnap.data().status!=='Active') throw new Error('Your school is not active. Contact your School Admin.');
     p={...p,...td,role:'teacher',teacherId:p.teacherId,schoolId:td.schoolId,schoolName:td.schoolName||schoolSnap.data().name||p.schoolName||'',displayName:td.name||p.displayName,email:current.email};
@@ -129,6 +132,7 @@ export default function App(){
    if(!['superadmin','schooladmin','teacher','parent'].includes(p.role)) throw new Error('This account has no permitted role.');
    // Block all normal school users when their school is not Active.
    if(p.role!=='superadmin') {
+    authStage='Checking whether the school is active';
     if(!p.schoolId) throw new Error('This account is not linked to a school. Contact the School Admin.');
     const accessSchool=await getDoc(doc(db,'schools',p.schoolId));
     if(!accessSchool.exists()||accessSchool.data().status!=='Active') throw new Error('This school is currently blocked or inactive. Contact the App Owner.');
@@ -138,15 +142,17 @@ export default function App(){
    if(!roleMatches) throw new Error('This account is not registered as '+({appowner:'App Owner',schooladmin:'School Admin',teacher:'Teacher',parent:'Parent'}[selectedRole]||'the selected role')+'. Please choose the correct role above.');
    if(p.role==='teacher' && (!p.teacherId||!p.schoolId)) throw new Error('Teacher account is not linked correctly. Contact your School Admin.');
    if(p.role==='parent') {
+    authStage='Checking Parent school profile';
     if(!p.schoolId) throw new Error('Parent account is not linked to a school. Contact your School Admin.');
     const parentSchool=await getDoc(doc(db,'schools',p.schoolId));
     if(!parentSchool.exists()||parentSchool.data().status!=='Active') throw new Error('Your school is not active. Contact your School Admin.');
-    const linkedChildren=await getDocs(query(collection(db,'students'),where('parentUid','==',current.uid)));
+    authStage='Finding students linked to this Parent account';
+    const linkedChildren=await getDocs(query(collection(db,'students'),where('schoolId','==',p.schoolId),where('parentUid','==',current.uid)));
     if(linkedChildren.empty) throw new Error('No child is linked to this Parent Login. Contact your School Admin.');
     p={...p,schoolName:p.schoolName||parentSchool.data().name||'',email:current.email||p.email||''};
    }
    setUser(current);setProfile(p);if(p?.role==='parent')setActive('Parent Portal');setAuthError('');
-  }catch(e){setUser(null);setProfile(null);setAuthError(e.message||'Account verification failed.');await signOut(auth);}
+  }catch(e){setUser(null);setProfile(null);const detail=e?.code==='permission-denied'?'Missing or insufficient permissions.':(e.message||'Account verification failed.');setAuthError((p?.role==='parent'?'Parent login failed while '+authStage+': ':'')+detail);await signOut(auth);}
   setChecking(false);
  }),[]);
 
