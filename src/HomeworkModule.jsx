@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useState} from 'react';
-import {addDoc,collection,deleteDoc,doc,onSnapshot,query,serverTimestamp,updateDoc,where} from 'firebase/firestore';
+import {addDoc,collection,deleteDoc,doc,getDocs,onSnapshot,query,serverTimestamp,updateDoc,where} from 'firebase/firestore';
 import {getDownloadURL,ref,uploadBytes} from 'firebase/storage';
 import {auth,db,storage} from './firebase';
 import {CLASS_LIST,getClassOptionsWithLegacy,getClassLabel} from './classSystem';
@@ -97,7 +97,9 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
    let attachment={url:form.attachmentUrl||'',name:form.attachmentName||''};
    const file=document.getElementById('homework-assignment-file')?.files?.[0];
    if(file)attachment=await upload(file,'assignments');
-   const parentUids=[...new Set(students.filter(st=>st.className===form.className&&(form.section==='All Sections'||!form.section||st.section===form.section)&&st.parentUid).map(st=>st.parentUid))];
+   const rosterSnap=await getDocs(query(collection(db,'students'),where('schoolId','==',schoolId)));
+   const roster=rosterSnap.docs.map(d=>({id:d.id,...d.data()}));
+   const parentUids=[...new Set(roster.filter(st=>String(st.className||'').trim()===String(form.className||'').trim()&&(form.section==='All Sections'||!form.section||String(st.section||'').trim()===String(form.section||'').trim())&&st.parentUid).map(st=>st.parentUid))];
    const data={schoolId,schoolName:schoolName||profile?.schoolName||'',title:form.title.trim(),className:form.className,section:form.section,subject:form.subject,description:form.description.trim(),assignedDate:form.assignedDate,dueDate:form.dueDate,attachmentUrl:attachment.url,attachmentName:attachment.name,parentUids,createdBy:uid,createdByName:profile?.displayName||profile?.name||'School Staff',createdByRole:isTeacher?'teacher':'admin',updatedAt:serverTimestamp()};
    if(editing)await updateDoc(doc(db,'homeworkAssignments',editing.id),data);
    else await addDoc(collection(db,'homeworkAssignments'),{...data,status:'Active',createdAt:serverTimestamp()});
