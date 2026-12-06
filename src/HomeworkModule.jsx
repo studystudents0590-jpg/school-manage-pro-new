@@ -10,12 +10,12 @@ const soft={...btn,background:'#eef2ff',color:'#1e40af'};
 const card={background:'#fff',border:'1px solid #e2e8f0',borderRadius:13,padding:14,marginBottom:12};
 const split=(v)=>Array.isArray(v)?v:String(v||'').split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean);
 const err=e=>e?.code==='permission-denied'?'Firebase permission denied. Firestore/Storage rules must allow this school-scoped Homework operation.':e?.message||'Something went wrong.';
-export default function HomeworkModule({schoolId,schoolName,profile,students=[],isTeacher=false,isParent=false,uid: userUid='',onBack}){
+export default function HomeworkModule({schoolId,schoolName,profile,students=[],isTeacher=false,isParent=false,uid:authUid='',onBack}){
  const [assignments,setAssignments]=useState([]),[linked,setLinked]=useState(students||[]),[subs,setSubs]=useState([]),[teachers,setTeachers]=useState([]),[schoolSubjects,setSchoolSubjects]=useState([]),[activeSession,setActiveSession]=useState(null);
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [tab,setTab]=useState(isParent?'My Homework':'Assignments'),[editing,setEditing]=useState(null),[selected,setSelected]=useState(null),[submissionText,setSubmissionText]=useState(''),[submissionFile,setSubmissionFile]=useState(null);
  const [form,setForm]=useState({title:'',className:'',section:'All Sections',subject:'',description:'',assignedDate:new Date().toISOString().slice(0,10),dueDate:'',attachmentUrl:'',attachmentName:''});
- const uid=userUid||auth.currentUser?.uid||'',isAdmin=profile?.role==='schooladmin'||profile?.role==='superadmin';
+ const uid=authUid||auth.currentUser?.uid||'',isAdmin=profile?.role==='schooladmin'||profile?.role==='superadmin';
  const myTeacher=teachers.find(t=>t.id===profile?.teacherId)||profile||{};
  const teacherClasses=useMemo(()=>split(myTeacher.classes),[myTeacher.classes]);
  const teacherSubjects=useMemo(()=>split(myTeacher.subjects),[myTeacher.subjects]);
@@ -33,20 +33,18 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   return ()=>{unSubjects();unSessions();};
  },[schoolId,isTeacher,teacherClasses.join('|')]);
  useEffect(()=>{
-  if(!schoolId){setAssignments([]);setError('');setLoading(false);return;}
-  // Always discard any previous account's list before opening a new school/user listener.
-  setAssignments([]);setError('');
-  // Parent auth can finish loading after this component mounts. Do not run
-  // the parentUids query with an empty UID; wait until Firebase supplies it.
-  if(isParent&&!uid){setAssignments([]);setLoading(false);return;}
-  setLoading(true);
+  if(!schoolId){setAssignments([]);setLoading(false);return;}
+  // Parent Portal passes the UID from App's onAuthStateChanged profile.
+  // Never start a parent query until that authenticated UID is available.
+  if(isParent&&!uid){setAssignments([]);setLoading(true);setError('');return;}
+  setAssignments([]);setError('');setLoading(true);
   const q=isParent
    ?query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId),where('parentUids','array-contains',uid),where('status','==','Active'))
    :query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId));
   return onSnapshot(q,s=>{
    setAssignments(s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)));
    setError('');setLoading(false);
-  },e=>{setAssignments([]);setError('Homework assignments: '+err(e));setLoading(false);});
+  },e=>{setError('Homework assignments: '+err(e));setLoading(false);});
  },[schoolId,isParent,uid]);
  useEffect(()=>{if(!schoolId||!isTeacher)return;
   const q=query(collection(db,'teachers'),where('schoolId','==',schoolId));
