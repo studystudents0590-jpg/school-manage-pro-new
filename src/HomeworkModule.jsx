@@ -32,11 +32,20 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   const unSessions=onSnapshot(query(collection(db,'academicSessions'),where('schoolId','==',schoolId)),snap=>{const rows=snap.docs.map(d=>({id:d.id,...d.data()}));setActiveSession(rows.find(x=>x.status==='Active')||rows[0]||null);},e=>setError(err(e)));
   return ()=>{unSubjects();unSessions();};
  },[schoolId,isTeacher,teacherClasses.join('|')]);
- useEffect(()=>{if(!schoolId){setAssignments([]);setLoading(false);return;}
+ useEffect(()=>{
+  if(!schoolId){setAssignments([]);setLoading(false);return;}
+  // Parent auth can finish loading after this component mounts. Do not run
+  // the parentUids query with an empty UID; wait until Firebase supplies it.
+  if(isParent&&!uid){setAssignments([]);setLoading(false);return;}
   setLoading(true);
-  const q=isParent?query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId),where('parentUids','array-contains',uid),where('status','==','Active')):query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId));
-  return onSnapshot(q,s=>{setAssignments(s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)));setError('');setLoading(false);},e=>{setError('Homework assignments: '+err(e));setLoading(false);});
- },[schoolId]);
+  const q=isParent
+   ?query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId),where('parentUids','array-contains',uid),where('status','==','Active'))
+   :query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId));
+  return onSnapshot(q,s=>{
+   setAssignments(s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)));
+   setError('');setLoading(false);
+  },e=>{setError('Homework assignments: '+err(e));setLoading(false);});
+ },[schoolId,isParent,uid]);
  useEffect(()=>{if(!schoolId||!isTeacher)return;
   const q=query(collection(db,'teachers'),where('schoolId','==',schoolId));
   return onSnapshot(q,s=>setTeachers(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(err(e)));
