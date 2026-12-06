@@ -10,12 +10,12 @@ const soft={...btn,background:'#eef2ff',color:'#1e40af'};
 const card={background:'#fff',border:'1px solid #e2e8f0',borderRadius:13,padding:14,marginBottom:12};
 const split=(v)=>Array.isArray(v)?v:String(v||'').split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean);
 const err=e=>e?.code==='permission-denied'?'Firebase permission denied. Firestore/Storage rules must allow this school-scoped Homework operation.':e?.message||'Something went wrong.';
-export default function HomeworkModule({schoolId,schoolName,profile,students=[],isTeacher=false,isParent=false,onBack}){
+export default function HomeworkModule({schoolId,schoolName,profile,students=[],isTeacher=false,isParent=false,uid: userUid='',onBack}){
  const [assignments,setAssignments]=useState([]),[linked,setLinked]=useState(students||[]),[subs,setSubs]=useState([]),[teachers,setTeachers]=useState([]),[schoolSubjects,setSchoolSubjects]=useState([]),[activeSession,setActiveSession]=useState(null);
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [tab,setTab]=useState(isParent?'My Homework':'Assignments'),[editing,setEditing]=useState(null),[selected,setSelected]=useState(null),[submissionText,setSubmissionText]=useState(''),[submissionFile,setSubmissionFile]=useState(null);
  const [form,setForm]=useState({title:'',className:'',section:'All Sections',subject:'',description:'',assignedDate:new Date().toISOString().slice(0,10),dueDate:'',attachmentUrl:'',attachmentName:''});
- const uid=auth.currentUser?.uid||'',isAdmin=profile?.role==='schooladmin'||profile?.role==='superadmin';
+ const uid=userUid||auth.currentUser?.uid||'',isAdmin=profile?.role==='schooladmin'||profile?.role==='superadmin';
  const myTeacher=teachers.find(t=>t.id===profile?.teacherId)||profile||{};
  const teacherClasses=useMemo(()=>split(myTeacher.classes),[myTeacher.classes]);
  const teacherSubjects=useMemo(()=>split(myTeacher.subjects),[myTeacher.subjects]);
@@ -33,7 +33,9 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   return ()=>{unSubjects();unSessions();};
  },[schoolId,isTeacher,teacherClasses.join('|')]);
  useEffect(()=>{
-  if(!schoolId){setAssignments([]);setLoading(false);return;}
+  if(!schoolId){setAssignments([]);setError('');setLoading(false);return;}
+  // Always discard any previous account's list before opening a new school/user listener.
+  setAssignments([]);setError('');
   // Parent auth can finish loading after this component mounts. Do not run
   // the parentUids query with an empty UID; wait until Firebase supplies it.
   if(isParent&&!uid){setAssignments([]);setLoading(false);return;}
@@ -50,24 +52,11 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   const q=query(collection(db,'teachers'),where('schoolId','==',schoolId));
   return onSnapshot(q,s=>setTeachers(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(err(e)));
  },[schoolId,isTeacher]);
- // Non-parent users use the roster supplied by the app.
- useEffect(()=>{if(!isParent)setLinked(students||[]);},[isParent,students]);
- // Parent accounts are excluded from the app-wide roster. Load only this
- // parent's linked children using the school-scoped fields in Firestore Rules.
- useEffect(()=>{
-  if(!isParent)return;
-  if(!schoolId||!uid){setLinked([]);return;}
-  const q=query(collection(db,'students'),where('schoolId','==',schoolId),where('parentUid','==',uid));
-  return onSnapshot(q,snap=>{
-   const unique=new Map();
-   snap.docs.forEach(d=>unique.set(d.id,{id:d.id,...d.data()}));
-   setLinked([...unique.values()]);
-  },e=>{setLinked([]);setError('Linked children: '+err(e));});
- },[isParent,schoolId,uid]);
+ useEffect(()=>{if(isParent){const unique=new Map();(students||[]).forEach(st=>{if(st?.id)unique.set(st.id,st);});setLinked([...unique.values()]);}},[isParent,students]);
  useEffect(()=>{
   if(!schoolId){setSubs([]);return;}
   if(isParent){
-   const uniqueStudents=[...new Map((linked||[]).filter(x=>x?.id).map(x=>[x.id,x])).values()];
+   const uniqueStudents=[...new Map((students||[]).filter(x=>x?.id).map(x=>[x.id,x])).values()];
    if(!uid||!uniqueStudents.length){setSubs([]);return;}
    // Query each linked child separately so Firestore Rules can verify
    // schoolId, parentUid and the exact studentId for the parent.
@@ -83,7 +72,7 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   }
   const q=query(collection(db,'homeworkSubmissions'),where('schoolId','==',schoolId));
   return onSnapshot(q,snap=>{setSubs(snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.submittedAt?.seconds||0)-(a.submittedAt?.seconds||0)));setError('');},e=>setError('Homework submissions: '+err(e)));
- },[schoolId,isParent,uid,students,linked]);
+ },[schoolId,isParent,uid,students]);
  const visibleAssignments=useMemo(()=>{
   if(isParent)return assignments.filter(a=>linked.some(s=>s.className===a.className&&(a.section==='All Sections'||!a.section||s.section===a.section)));
   if(isTeacher)return assignments.filter(a=>(!teacherClasses.length||teacherClasses.includes(a.className))&&(!teacherSubjects.length||teacherSubjects.includes(a.subject)));
