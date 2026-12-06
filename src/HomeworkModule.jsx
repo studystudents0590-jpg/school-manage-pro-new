@@ -35,7 +35,7 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
  useEffect(()=>{if(!schoolId){setAssignments([]);setLoading(false);return;}
   setLoading(true);
   const q=isParent?query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId),where('parentUids','array-contains',uid),where('status','==','Active')):query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId));
-  return onSnapshot(q,s=>{setAssignments(s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)));setError('');setLoading(false);},e=>{setError(err(e));setLoading(false);});
+  return onSnapshot(q,s=>{setAssignments(s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)));setError('');setLoading(false);},e=>{setError('Homework assignments: '+err(e));setLoading(false);});
  },[schoolId]);
  useEffect(()=>{if(!schoolId||!isTeacher)return;
   const q=query(collection(db,'teachers'),where('schoolId','==',schoolId));
