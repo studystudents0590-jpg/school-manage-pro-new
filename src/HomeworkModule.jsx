@@ -50,14 +50,15 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   const q=query(collection(db,'teachers'),where('schoolId','==',schoolId));
   return onSnapshot(q,s=>setTeachers(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(err(e)));
  },[schoolId,isTeacher]);
- useEffect(()=>{if(isParent)setLinked(students||[]);},[isParent,students]);
+ useEffect(()=>{if(isParent){const unique=new Map();(students||[]).forEach(st=>{if(st?.id)unique.set(st.id,st);});setLinked([...unique.values()]);}},[isParent,students]);
  useEffect(()=>{
   if(!schoolId){setSubs([]);return;}
   if(isParent){
-   if(!uid||!students?.length){setSubs([]);return;}
+   const uniqueStudents=[...new Map((students||[]).filter(x=>x?.id).map(x=>[x.id,x])).values()];
+   if(!uid||!uniqueStudents.length){setSubs([]);return;}
    // Query each linked child separately so Firestore Rules can verify
    // schoolId, parentUid and the exact studentId for the parent.
-   const unsubs=students.map(child=>{
+   const unsubs=uniqueStudents.map(child=>{
     const q=query(collection(db,'homeworkSubmissions'),where('schoolId','==',child.schoolId||schoolId),where('parentUid','==',uid),where('studentId','==',child.id));
     return onSnapshot(q,snap=>{
      const rows=snap.docs.map(d=>({id:d.id,...d.data()}));
