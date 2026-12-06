@@ -167,3 +167,135 @@ exports.syncSchoolAccountAccess=onDocumentUpdated('schools/{schoolId}',async(eve
  }
  return null;
 });
+
+
+// Creates or resets a Teacher login using the same mobile-number/password
+// pattern used by Parent accounts. Firebase Auth receives a private alias;
+// the real mobile number remains in the teacher/user profile.
+function teacherLoginEmail(phone){return `teacher${phone}@teachers.schoolmanagerpro.app`;}
+exports.manageTeacherAccount=onCall(async(request)=>{
+ const {schoolId,teacherId,password}=request.data||{};
+ if(!request.auth)throw new HttpsError('unauthenticated','Please sign in.');
+ if(typeof schoolId!=='string'||!schoolId||typeof teacherId!=='string'||!teacherId||typeof password!=='string'||password.length<6){
+  throw new HttpsError('invalid-argument','School, Teacher and a password of at least 6 characters are required.');
+ }
+ const callerSnap=await db.collection('users').doc(request.auth.uid).get();
+ const caller=callerSnap.data()||{};
+ if(!['schooladmin','superadmin'].includes(caller.role))throw new HttpsError('permission-denied','Only School Admin can manage Teacher logins.');
+ if(caller.role==='schooladmin'&&caller.schoolId!==schoolId)throw new HttpsError('permission-denied','You can manage Teachers only in your own school.');
+ const schoolSnap=await db.collection('schools').doc(schoolId).get();
+ if(!schoolSnap.exists||schoolSnap.data().status!=='Active')throw new HttpsError('failed-precondition','The school is not active.');
+ const teacherRef=db.collection('teachers').doc(teacherId);
+ const teacherSnap=await teacherRef.get();
+ if(!teacherSnap.exists||teacherSnap.data().schoolId!==schoolId)throw new HttpsError('not-found','Teacher record does not belong to this school.');
+ const teacher=teacherSnap.data();
+ if(teacher.status!=='Active')throw new HttpsError('failed-precondition','Only an Active Teacher can have a login.');
+ const phone=normalizePhone(teacher.phone);
+ if(!/^(91)?[6-9]\d{9}$/.test(phone))throw new HttpsError('invalid-argument','Enter a valid 10-digit mobile number in the Teacher record first.');
+ const email=teacherLoginEmail(phone);
+ let uid=teacher.teacherAuthUid||null;
+ let authUser=null;
+ let created=false;
+ try{
+  if(uid){
+   authUser=await admin.auth().getUser(uid);
+   const existingProfileSnap=await db.collection('users').doc(uid).get();
+   const existingProfile=existingProfileSnap.data()||{};
+   if(!existingProfileSnap.exists||existingProfile.role!=='teacher'||existingProfile.schoolId!==schoolId||existingProfile.teacherId!==teacherId){
+    throw new HttpsError('permission-denied','This Teacher record is linked to a different account. Contact support before changing it.');
+   }
+   authUser=await admin.auth().updateUser(uid,{email,password,emailVerified:true,disabled:false,displayName:teacher.name||'Teacher'});
+  }else{
+   try{
+    authUser=await admin.auth().getUserByEmail(email);
+    uid=authUser.uid;
+    const existingProfileSnap=await db.collection('users').doc(uid).get();
+    const existingProfile=existingProfileSnap.data()||{};
+    if(!existingProfileSnap.exists||existingProfile.role!=='teacher'||existingProfile.schoolId!==schoolId||existingProfile.teacherId!==teacherId){
+     throw new HttpsError('already-exists','This mobile number is already registered to another Teacher or account. Use a different number.');
+    }
+    authUser=await admin.auth().updateUser(uid,{password,disabled:false,emailVerified:true,displayName:teacher.name||'Teacher'});
+   }catch(error){
+    if(error instanceof HttpsError)throw error;
+    if(error.code!=='auth/user-not-found')throw error;
+    authUser=await admin.auth().createUser({email,password,emailVerified:true,disabled:false,displayName:teacher.name||'Teacher'});
+    uid=authUser.uid;created=true;
+   }
+  }
+  const batch=db.batch();
+  batch.set(db.collection('users').doc(uid),{
+   role:'teacher',teacherId,schoolId,schoolName:teacher.schoolName||schoolSnap.data().name||'',
+   displayName:teacher.name||'Teacher',phone,email,contactEmail:teacher.email||'',
+   updatedAt:admin.firestore.FieldValue.serverTimestamp(),
+   ...(!teacher.teacherAuthUid?{createdAt:admin.firestore.FieldValue.serverTimestamp()}: {})
+  },{merge:true});
+  batch.update(teacherRef,{teacherAuthUid:uid,teacherLoginEmail:email,teacherLoginPhone:phone,loginLinkedAt:admin.firestore.FieldValue.serverTimestamp(),teacherLoginStatus:'Active',updatedAt:admin.firestore.FieldValue.serverTimestamp()});
+  await batch.commit();
+  return {success:true,uid,phone,teacherId,action:teacher.teacherAuthUid?'updated':'created'};
+ }catch(error){
+  if(created&&uid){try{await admin.auth().deleteUser(uid);}catch(cleanupError){console.error('Teacher Auth rollback failed',cleanupError);}}
+  if(error instanceof HttpsError)throw error;
+  if(error.code==='auth/email-already-exists')throw new HttpsError('already-exists','This mobile number is already used by another Teacher Login.');
+  console.error('Teacher login create/update failed',{schoolId,teacherId,errorCode:error.code||null,errorMessage:error.message||String(error)});
+  throw new HttpsError('internal','Could not create or update Teacher Login. '+(error.message||'Unknown error.'));
+ }
+});
+
+
+function schoolAdminLoginEmail(phone){return `admin${phone}@admins.schoolmanagerpro.app`;}
+// One-time migration for existing School Admin accounts: after their old
+// email/password login succeeds, future logins use mobile number/password.
+exports.migrateSchoolAdminLogin=onCall(async(request)=>{
+ if(!request.auth)throw new HttpsError('unauthenticated','Please sign in first.');
+ const uid=request.auth.uid;
+ const profileRef=db.collection('users').doc(uid);
+ const profileSnap=await profileRef.get();
+ const profile=profileSnap.data()||{};
+ if(!profileSnap.exists||profile.role!=='schooladmin'||typeof profile.schoolId!=='string')throw new HttpsError('permission-denied','Only a linked School Admin can migrate this login.');
+ const schoolRef=db.collection('schools').doc(profile.schoolId);
+ const schoolSnap=await schoolRef.get();
+ if(!schoolSnap.exists||schoolSnap.data().status!=='Active'||schoolSnap.data().ownerUid!==uid)throw new HttpsError('failed-precondition','School Admin account is not approved or is not the registered school owner.');
+ const phone=normalizePhone(profile.phone||schoolSnap.data().adminPhone||schoolSnap.data().phone);
+ if(!/^(91)?[6-9]\d{9}$/.test(phone))throw new HttpsError('failed-precondition','A valid School Admin mobile number is required. Contact the App Owner to update it.');
+ const email=schoolAdminLoginEmail(phone);
+ try{
+  const existing=await admin.auth().getUserByEmail(email);
+  if(existing.uid!==uid)throw new HttpsError('already-exists','This mobile number is already linked to another School Admin account.');
+ }catch(error){if(error instanceof HttpsError)throw error;if(error.code!=='auth/user-not-found')throw error;}
+ await admin.auth().updateUser(uid,{email,emailVerified:true});
+ const contactEmail=profile.contactEmail||profile.email||'';
+ await profileRef.set({email,phone,contactEmail,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+ await schoolRef.set({adminPhone:phone,...(contactEmail?{contactEmail}: {})},{merge:true});
+ return {success:true,phone,email};
+});
+
+// One-time migration for older email-based Teacher accounts. Password is
+// unchanged; the authenticated account is moved to the mobile-derived alias.
+exports.migrateTeacherLogin=onCall(async(request)=>{
+ if(!request.auth)throw new HttpsError('unauthenticated','Please sign in first.');
+ const uid=request.auth.uid;
+ const profileRef=db.collection('users').doc(uid);
+ const profileSnap=await profileRef.get();
+ const profile=profileSnap.data()||{};
+ if(!profileSnap.exists||profile.role!=='teacher'||typeof profile.teacherId!=='string'||typeof profile.schoolId!=='string')throw new HttpsError('permission-denied','Only a linked Teacher can migrate this login.');
+ const teacherRef=db.collection('teachers').doc(profile.teacherId);
+ const teacherSnap=await teacherRef.get();
+ if(!teacherSnap.exists)throw new HttpsError('not-found','Teacher record not found.');
+ const teacher=teacherSnap.data();
+ if(teacher.schoolId!==profile.schoolId||teacher.teacherAuthUid!==uid||teacher.status!=='Active')throw new HttpsError('permission-denied','Teacher record is not active or linked to this account.');
+ const schoolSnap=await db.collection('schools').doc(profile.schoolId).get();
+ if(!schoolSnap.exists||schoolSnap.data().status!=='Active')throw new HttpsError('failed-precondition','School is not active.');
+ const phone=normalizePhone(teacher.phone||profile.phone);
+ if(!/^(91)?[6-9]\d{9}$/.test(phone))throw new HttpsError('failed-precondition','A valid Teacher mobile number is required. Ask the School Admin to update the Teacher record.');
+ const email=teacherLoginEmail(phone);
+ try{
+  const existing=await admin.auth().getUserByEmail(email);
+  if(existing.uid!==uid)throw new HttpsError('already-exists','This mobile number is already linked to another account. Ask the School Admin to update the number.');
+ }catch(error){if(error instanceof HttpsError)throw error;if(error.code!=='auth/user-not-found')throw error;}
+ await admin.auth().updateUser(uid,{email,emailVerified:true});
+ const batch=db.batch();
+ batch.set(profileRef,{email,phone,contactEmail:teacher.email||'',updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+ batch.update(teacherRef,{teacherLoginEmail:email,teacherLoginPhone:phone,loginLinkedAt:admin.firestore.FieldValue.serverTimestamp(),teacherLoginStatus:'Active'});
+ await batch.commit();
+ return {success:true,phone,email};
+});
