@@ -11,7 +11,7 @@ const card={background:'#fff',border:'1px solid #e2e8f0',borderRadius:13,padding
 const split=(v)=>Array.isArray(v)?v:String(v||'').split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean);
 const err=e=>e?.code==='permission-denied'?'Firebase permission denied. Firestore/Storage rules must allow this school-scoped Homework operation.':e?.message||'Something went wrong.';
 export default function HomeworkModule({schoolId,schoolName,profile,students=[],isTeacher=false,isParent=false,onBack}){
- const [assignments,setAssignments]=useState([]),[linked,setLinked]=useState([]),[subs,setSubs]=useState([]),[teachers,setTeachers]=useState([]),[schoolSubjects,setSchoolSubjects]=useState([]),[activeSession,setActiveSession]=useState(null);
+ const [assignments,setAssignments]=useState([]),[linked,setLinked]=useState(students||[]),[subs,setSubs]=useState([]),[teachers,setTeachers]=useState([]),[schoolSubjects,setSchoolSubjects]=useState([]),[activeSession,setActiveSession]=useState(null);
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [tab,setTab]=useState(isParent?'My Homework':'Assignments'),[editing,setEditing]=useState(null),[selected,setSelected]=useState(null),[submissionText,setSubmissionText]=useState(''),[submissionFile,setSubmissionFile]=useState(null);
  const [form,setForm]=useState({title:'',className:'',section:'All Sections',subject:'',description:'',assignedDate:new Date().toISOString().slice(0,10),dueDate:'',attachmentUrl:'',attachmentName:''});
@@ -35,20 +35,32 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
  useEffect(()=>{if(!schoolId){setAssignments([]);setLoading(false);return;}
   setLoading(true);
   const q=isParent?query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId),where('parentUids','array-contains',uid),where('status','==','Active')):query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId));
-  return onSnapshot(q,s=>{setAssignments(s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)));setLoading(false);},e=>{setError(err(e));setLoading(false);});
+  return onSnapshot(q,s=>{setAssignments(s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)));setError('');setLoading(false);},e=>{setError(err(e));setLoading(false);});
  },[schoolId]);
  useEffect(()=>{if(!schoolId||!isTeacher)return;
   const q=query(collection(db,'teachers'),where('schoolId','==',schoolId));
   return onSnapshot(q,s=>setTeachers(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(err(e)));
  },[schoolId,isTeacher]);
- useEffect(()=>{if(!isParent||!uid)return;
-  const q=query(collection(db,'students'),where('schoolId','==',schoolId),where('parentUid','==',uid));
-  return onSnapshot(q,s=>setLinked(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(err(e)));
- },[isParent,uid]);
- useEffect(()=>{if(!schoolId)return;
-  const q=isParent?query(collection(db,'homeworkSubmissions'),where('schoolId','==',schoolId),where('parentUid','==',uid)):query(collection(db,'homeworkSubmissions'),where('schoolId','==',schoolId));
-  return onSnapshot(q,s=>setSubs(s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.submittedAt?.seconds||0)-(a.submittedAt?.seconds||0))),e=>setError(err(e)));
- },[schoolId]);
+ useEffect(()=>{if(isParent)setLinked(students||[]);},[isParent,students]);
+ useEffect(()=>{
+  if(!schoolId){setSubs([]);return;}
+  if(isParent){
+   if(!uid||!students?.length){setSubs([]);return;}
+   // Query each linked child separately so Firestore Rules can verify
+   // schoolId, parentUid and the exact studentId for the parent.
+   const unsubs=students.map(child=>{
+    const q=query(collection(db,'homeworkSubmissions'),where('schoolId','==',child.schoolId||schoolId),where('parentUid','==',uid),where('studentId','==',child.id));
+    return onSnapshot(q,snap=>{
+     const rows=snap.docs.map(d=>({id:d.id,...d.data()}));
+     setSubs(prev=>[...prev.filter(x=>x.studentId!==child.id),...rows].sort((a,b)=>(b.submittedAt?.seconds||0)-(a.submittedAt?.seconds||0)));
+     setError('');
+    },e=>setError('Homework submissions: '+err(e)));
+   });
+   return ()=>unsubs.forEach(fn=>fn());
+  }
+  const q=query(collection(db,'homeworkSubmissions'),where('schoolId','==',schoolId));
+  return onSnapshot(q,snap=>{setSubs(snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.submittedAt?.seconds||0)-(a.submittedAt?.seconds||0)));setError('');},e=>setError('Homework submissions: '+err(e)));
+ },[schoolId,isParent,uid,students]);
  const visibleAssignments=useMemo(()=>{
   if(isParent)return assignments.filter(a=>linked.some(s=>s.className===a.className&&(a.section==='All Sections'||!a.section||s.section===a.section)));
   if(isTeacher)return assignments.filter(a=>(!teacherClasses.length||teacherClasses.includes(a.className))&&(!teacherSubjects.length||teacherSubjects.includes(a.subject)));
