@@ -44,17 +44,30 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   return onSnapshot(q,s=>{
    setAssignments(s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)));
    setError('');setLoading(false);
-  },e=>{setError('Homework assignments: '+err(e));setLoading(false);});
+  },e=>{setAssignments([]);setError('Homework assignments: '+err(e));setLoading(false);});
  },[schoolId,isParent,uid]);
  useEffect(()=>{if(!schoolId||!isTeacher)return;
   const q=query(collection(db,'teachers'),where('schoolId','==',schoolId));
   return onSnapshot(q,s=>setTeachers(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(err(e)));
  },[schoolId,isTeacher]);
- useEffect(()=>{if(isParent){const unique=new Map();(students||[]).forEach(st=>{if(st?.id)unique.set(st.id,st);});setLinked([...unique.values()]);}},[isParent,students]);
+ // Non-parent users use the roster supplied by the app.
+ useEffect(()=>{if(!isParent)setLinked(students||[]);},[isParent,students]);
+ // Parent accounts are excluded from the app-wide roster. Load only this
+ // parent's linked children using the school-scoped fields in Firestore Rules.
+ useEffect(()=>{
+  if(!isParent)return;
+  if(!schoolId||!uid){setLinked([]);return;}
+  const q=query(collection(db,'students'),where('schoolId','==',schoolId),where('parentUid','==',uid));
+  return onSnapshot(q,snap=>{
+   const unique=new Map();
+   snap.docs.forEach(d=>unique.set(d.id,{id:d.id,...d.data()}));
+   setLinked([...unique.values()]);
+  },e=>{setLinked([]);setError('Linked children: '+err(e));});
+ },[isParent,schoolId,uid]);
  useEffect(()=>{
   if(!schoolId){setSubs([]);return;}
   if(isParent){
-   const uniqueStudents=[...new Map((students||[]).filter(x=>x?.id).map(x=>[x.id,x])).values()];
+   const uniqueStudents=[...new Map((linked||[]).filter(x=>x?.id).map(x=>[x.id,x])).values()];
    if(!uid||!uniqueStudents.length){setSubs([]);return;}
    // Query each linked child separately so Firestore Rules can verify
    // schoolId, parentUid and the exact studentId for the parent.
@@ -70,7 +83,7 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   }
   const q=query(collection(db,'homeworkSubmissions'),where('schoolId','==',schoolId));
   return onSnapshot(q,snap=>{setSubs(snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.submittedAt?.seconds||0)-(a.submittedAt?.seconds||0)));setError('');},e=>setError('Homework submissions: '+err(e)));
- },[schoolId,isParent,uid,students]);
+ },[schoolId,isParent,uid,students,linked]);
  const visibleAssignments=useMemo(()=>{
   if(isParent)return assignments.filter(a=>linked.some(s=>s.className===a.className&&(a.section==='All Sections'||!a.section||s.section===a.section)));
   if(isTeacher)return assignments.filter(a=>(!teacherClasses.length||teacherClasses.includes(a.className))&&(!teacherSubjects.length||teacherSubjects.includes(a.subject)));
