@@ -28,7 +28,8 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
  useEffect(()=>{
   if(!schoolId){setLoading(false);return;}
   setLoading(true);setError('');
-  const allowedTeacherClasses=Array.isArray(teacherPermissions.classAccess)?teacherPermissions.classAccess:(Array.isArray(profile?.classes)?profile.classes:[]);
+  const assignedTeacherClasses=Array.isArray(profile?.classes)?profile.classes:[];
+  const allowedTeacherClasses=Array.isArray(teacherPermissions.classAccess)?assignedTeacherClasses.filter(c=>teacherPermissions.classAccess.includes(c)):assignedTeacherClasses;
   if(isTeacher&&!allowedTeacherClasses.length){setPayments([]);setStructures([]);setDiscounts([]);setExpenses([]);setLoading(false);return;}
   const refs=isTeacher?[['feePayments',setPayments],['feeStructures',setStructures]]:[['feePayments',setPayments],['feeStructures',setStructures],['feeDiscounts',setDiscounts],['schoolExpenses',setExpenses]];
   const unsubs=refs.map(([name,setter])=>{
@@ -45,6 +46,18 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
  const searchableCollectionStudents=collectionStudents.filter(s=>`${s.name||''} ${s.admissionNo||''} ${s.penNumber||''} ${s.rollNo||''} ${s.rollNumber||''} ${s.fatherName||''} ${s.phone||''} ${s.whatsapp||''} ${s.aadhaarLast4||s.aadhaar||''}`.toLowerCase().includes(studentSearch.toLowerCase().trim()));
  const selectedStudent=students.find(s=>s.id===studentId && String(s.className||'').trim()===collectionClass);
  const activePayments=payments.filter(p=>p.status!=='cancelled');
+ const teacherFeeCan=(action,classValue='')=>{
+  if(!isTeacher)return true;
+  const key=`Fee Collection: ${action}`;
+  const has=Object.prototype.hasOwnProperty.call(teacherPermissions,key)
+    ? teacherPermissions[key]===true
+    : (action==='View' && teacherPermissions['Fee Collection']===true);
+  const classes=Array.isArray(teacherPermissions.classAccess)
+    ? (Array.isArray(profile?.classes)?profile.classes:[]).filter(c=>teacherPermissions.classAccess.includes(c))
+    : (Array.isArray(profile?.classes)?profile.classes:[]);
+  return has && (!classValue || classes.includes(classValue));
+ };
+
  const inYear=d=>{const dt=String(d||'');const y=Number(String(year).slice(0,4));return Number.isFinite(y)&&dt>=`${y}-04-01`&&dt<=`${y+1}-03-31`;};
  const paymentInSelectedYear=p=>year==='All Years'||(p.academicYear?String(p.academicYear)===String(year):inYear(p.paymentDate));
  const paid=activePayments.filter(paymentInSelectedYear).reduce((a,p)=>a+Number(p.amount||0),0);
@@ -206,10 +219,10 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
  };
  const shareReceipt=async(p,includeRemaining=false)=>{const txt=receiptText(p,includeRemaining);if(navigator.share){try{await navigator.share({title:`Fee Receipt ${p.receiptNo}`,text:txt});}catch(_){}}else if(navigator.clipboard){try{await navigator.clipboard.writeText(txt);setMessage('Receipt details copied. You can paste and share them.');}catch(_){setMessage('Copy not available on this browser.');}}else setMessage('Sharing is not supported on this browser.');};
  const copyReceipt=async(p,includeRemaining=false)=>{try{await navigator.clipboard.writeText(receiptText(p,includeRemaining));setMessage('Receipt copied successfully.');}catch(_){setMessage('Copy is not available. Please use Share or Print.');}};
- const receiptCard=p=>p&&<div style={{border:'2px solid #1e3a8a',borderRadius:14,padding:16,margin:'16px 0',background:'#fff',boxShadow:'0 8px 24px rgba(15,23,42,.08)'}}><div style={{display:'flex',justifyContent:'space-between',gap:10,alignItems:'center',flexWrap:'wrap'}}><div><div style={{fontSize:22,fontWeight:800,color:'#1e3a8a'}}>{schoolName||'School Manager Pro'}</div><div style={{fontSize:12,letterSpacing:1.5,color:'#64748b'}}>OFFICIAL FEE RECEIPT</div></div><span style={{padding:'7px 16px',border:'2px solid #16a34a',borderRadius:8,color:'#15803d',fontWeight:800}}>PAID</span></div><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(130px,1fr))',gap:8,background:'#f8fafc',padding:12,borderRadius:8,marginTop:14,fontSize:13}}><div><b>Receipt No.</b><br/>{p.receiptNo}</div><div><b>Date</b><br/>{p.paymentDate}</div><div><b>Session</b><br/>{p.academicYear||year}</div></div><h4 style={{margin:'16px 0 8px',color:'#1e3a8a'}}>Student Details</h4><div style={{fontSize:14,lineHeight:1.8}}><b>{p.studentName}</b><br/>Admission No: {p.admissionNo||'—'} · Class: {p.className||'—'}</div><h4 style={{margin:'14px 0 8px',color:'#1e3a8a'}}>Payment Details</h4><div style={{width:'100%',overflow:'hidden'}}><div style={{fontSize:12}}>{renderTable(['Fee Description','Month(s)','Payment Mode','Amount'],receiptItems(p).map(x=>[x.feeType,x.months||'—',p.paymentMode,money(x.amount)]))}</div></div><div style={{display:'flex',justifyContent:'space-between',alignItems:'center',background:'#eff6ff',padding:14,borderRadius:8,marginTop:12}}><b>Amount Received</b><strong style={{fontSize:24,color:'#1e3a8a'}}> {money(receiptTotal(p))}</strong></div>{includeRemainingFees&&<div style={{marginTop:12}}><h4 style={{color:'#1e3a8a',marginBottom:6}}>Remaining Fee Details</h4>{receiptRemaining(p).groups.map(g=><div style={{padding:'5px 0',borderBottom:'1px solid #e2e8f0',fontSize:13}}><div style={{display:'flex',justifyContent:'space-between',gap:8}}><b>{g.type}</b><b>{money(g.amount)}</b></div><div style={{fontSize:12,color:'#64748b',marginTop:2}}>{g.months.map(x=>`${x.month} ${money(x.amount)}`).join(' · ')}</div></div>)}{receiptRemaining(p).discountApplied>0&&<div style={{display:'flex',justifyContent:'space-between',marginTop:8,color:'#15803d'}}><b>Discount / Scholarship</b><b>-{money(receiptRemaining(p).discountApplied)}</b></div>}<div style={{display:'flex',justifyContent:'space-between',marginTop:8,fontWeight:800}}>Total Remaining <span>{money(receiptRemaining(p).grand)}</span></div></div>}{p.notes&&<p style={{fontSize:13,color:'#475569'}}>Notes: {p.notes}</p>}<label style={{display:'flex',alignItems:'center',gap:8,marginTop:16,padding:10,background:'#f8fafc',borderRadius:8,fontWeight:700}}><input type="checkbox" checked={includeRemainingFees} onChange={e=>setIncludeRemainingFees(e.target.checked)}/> Parents को Remaining Fees भी भेजें (बकाया फीस शामिल करें)</label><div style={{fontSize:12,color:'#64748b',marginTop:4}}>OFF: Parents को केवल जमा फीस जाएगी। ON: जमा फीस के साथ वर्तमान बाकी फीस और महीनों का विवरण भी जाएगा। यह विकल्प Share, Send, PDF, Print और Copy सभी पर लागू है।</div><div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:14}}><button style={secondary} onClick={()=>receiptPrint(p,includeRemainingFees)}>Download PDF</button><button style={secondary} onClick={()=>receiptPrint(p,includeRemainingFees)}>Print</button><button style={secondary} onClick={()=>shareReceipt(p,includeRemainingFees)}>Share with Parents</button><button style={secondary} onClick={()=>copyReceipt(p,includeRemainingFees)}>Copy for Parents</button></div></div>;
+ const receiptCard=p=>p&&<div style={{border:'2px solid #1e3a8a',borderRadius:14,padding:16,margin:'16px 0',background:'#fff',boxShadow:'0 8px 24px rgba(15,23,42,.08)'}}><div style={{display:'flex',justifyContent:'space-between',gap:10,alignItems:'center',flexWrap:'wrap'}}><div><div style={{fontSize:22,fontWeight:800,color:'#1e3a8a'}}>{schoolName||'School Manager Pro'}</div><div style={{fontSize:12,letterSpacing:1.5,color:'#64748b'}}>OFFICIAL FEE RECEIPT</div></div><span style={{padding:'7px 16px',border:'2px solid #16a34a',borderRadius:8,color:'#15803d',fontWeight:800}}>PAID</span></div><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(130px,1fr))',gap:8,background:'#f8fafc',padding:12,borderRadius:8,marginTop:14,fontSize:13}}><div><b>Receipt No.</b><br/>{p.receiptNo}</div><div><b>Date</b><br/>{p.paymentDate}</div><div><b>Session</b><br/>{p.academicYear||year}</div></div><h4 style={{margin:'16px 0 8px',color:'#1e3a8a'}}>Student Details</h4><div style={{fontSize:14,lineHeight:1.8}}><b>{p.studentName}</b><br/>Admission No: {p.admissionNo||'—'} · Class: {p.className||'—'}</div><h4 style={{margin:'14px 0 8px',color:'#1e3a8a'}}>Payment Details</h4><div style={{width:'100%',overflow:'hidden'}}><div style={{fontSize:12}}>{renderTable(['Fee Description','Month(s)','Payment Mode','Amount'],receiptItems(p).map(x=>[x.feeType,x.months||'—',p.paymentMode,money(x.amount)]))}</div></div><div style={{display:'flex',justifyContent:'space-between',alignItems:'center',background:'#eff6ff',padding:14,borderRadius:8,marginTop:12}}><b>Amount Received</b><strong style={{fontSize:24,color:'#1e3a8a'}}> {money(receiptTotal(p))}</strong></div>{includeRemainingFees&&<div style={{marginTop:12}}><h4 style={{color:'#1e3a8a',marginBottom:6}}>Remaining Fee Details</h4>{receiptRemaining(p).groups.map(g=><div style={{padding:'5px 0',borderBottom:'1px solid #e2e8f0',fontSize:13}}><div style={{display:'flex',justifyContent:'space-between',gap:8}}><b>{g.type}</b><b>{money(g.amount)}</b></div><div style={{fontSize:12,color:'#64748b',marginTop:2}}>{g.months.map(x=>`${x.month} ${money(x.amount)}`).join(' · ')}</div></div>)}{receiptRemaining(p).discountApplied>0&&<div style={{display:'flex',justifyContent:'space-between',marginTop:8,color:'#15803d'}}><b>Discount / Scholarship</b><b>-{money(receiptRemaining(p).discountApplied)}</b></div>}<div style={{display:'flex',justifyContent:'space-between',marginTop:8,fontWeight:800}}>Total Remaining <span>{money(receiptRemaining(p).grand)}</span></div></div>}{p.notes&&<p style={{fontSize:13,color:'#475569'}}>Notes: {p.notes}</p>}<label style={{display:'flex',alignItems:'center',gap:8,marginTop:16,padding:10,background:'#f8fafc',borderRadius:8,fontWeight:700}}><input type="checkbox" checked={includeRemainingFees} onChange={e=>setIncludeRemainingFees(e.target.checked)}/> Parents को Remaining Fees भी भेजें (बकाया फीस शामिल करें)</label><div style={{fontSize:12,color:'#64748b',marginTop:4}}>OFF: Parents को केवल जमा फीस जाएगी। ON: जमा फीस के साथ वर्तमान बाकी फीस और महीनों का विवरण भी जाएगा। यह विकल्प Share, Send, PDF, Print और Copy सभी पर लागू है।</div><div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:14}}>{(!isTeacher||teacherFeeCan('Export',p.className)||teacherFeeCan('Print',p.className))&&<button style={secondary} onClick={()=>receiptPrint(p,includeRemainingFees)}>Download PDF</button>}{(!isTeacher||teacherFeeCan('Print',p.className))&&<button style={secondary} onClick={()=>receiptPrint(p,includeRemainingFees)}>Print</button>}<button style={secondary} onClick={()=>shareReceipt(p,includeRemainingFees)}>Share with Parents</button><button style={secondary} onClick={()=>copyReceipt(p,includeRemainingFees)}>Copy for Parents</button></div></div>;
  const savePayment=async e=>{
   e.preventDefault();
-  if(isTeacher){setError('Teacher Fee Collection access is read-only.');return;}
+  if(isTeacher&&!teacherFeeCan('Add',collectionClass)){setError('School Admin ne is class ke liye Fee Collection Add permission nahi di hai.');return;}
   if(paymentSavingRef.current)return;
   if(!schoolId||!collectionClass)return setError('Select a class first.');
   if(!selectedStudent)return setError('Select a student from the selected class.');
@@ -253,6 +266,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
  };
  const paymentActor=profile?.displayName||profile?.email||'School Admin';
  const correctPayment=async p=>{
+  if(isTeacher&&!teacherFeeCan('Edit',p?.className))return setError('Fee Collection Edit permission nahi hai.');
   if(!p?.id)return setError('Payment record ID not found.');
   const nextAmount=window.prompt(`Correct amount for ${p.receiptNo||'payment'} (current ₹${Number(p.amount||0)}):`,String(p.amount||0));
   if(nextAmount===null)return;
@@ -270,6 +284,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
   }catch(e){setError(`Correction failed: ${e.message}`);}
  };
  const cancelPayment=async p=>{
+  if(isTeacher&&!teacherFeeCan('Delete',p?.className))return setError('Fee Collection Delete permission nahi hai.');
   if(!p?.id)return setError('Payment record ID not found.');
   const reason=window.prompt('Cancellation reason (required):','Wrong payment entry');
   if(!reason?.trim())return setError('Cancellation reason is required.');
@@ -281,6 +296,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
   }catch(e){setError(`Cancellation failed: ${e.message}`);}
  };
  const addRefund=async p=>{
+  if(isTeacher&&!teacherFeeCan('Add',p?.className))return setError('Fee Collection Add permission nahi hai.');
   const refundText=window.prompt(`Refund amount (max ₹${Number(p.amount||0)}):`,'');
   if(refundText===null)return;
   const refundAmount=Number(refundText);
@@ -409,10 +425,10 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
  const panelBody=()=>{
   if(active==='Fee Collection'){
    const feeSummary=selectedStudent?getStudentFeeSummary(selectedStudent):null;
-   if(isTeacher)return <>
-    <div style={{background:'#eff6ff',border:'1px solid #bfdbfe',borderRadius:10,padding:12,color:'#1e40af',fontSize:13}}><b>Read-only Fee Collection</b><div>You can view fee status and payment history only for your assigned classes. Payment collection and editing are disabled.</div></div>
+   if(isTeacher&&!teacherFeeCan('Add'))return <>
+    <div style={{background:'#eff6ff',border:'1px solid #bfdbfe',borderRadius:10,padding:12,color:'#1e40af',fontSize:13}}><b>Fee Collection – View Only</b><div>You can view fee status and payment history for the classes assigned by School Admin. Add/Edit/Delete controls appear only when separately permitted.</div></div>
     <div style={formGrid}>
-     <label style={labelStyle}>Assigned Class<select style={inputStyle} value={collectionClass} onChange={e=>changeCollectionClass(e.target.value)}><option value="">Select Class</option>{collectionClasses.filter(c=>(Array.isArray(teacherPermissions.classAccess)?teacherPermissions.classAccess:profile?.classes||[]).includes(c)).map(c=><option value={c} key={c}>{getClassLabel(c)}</option>)}</select></label>
+     <label style={labelStyle}>Assigned Class<select style={inputStyle} value={collectionClass} onChange={e=>changeCollectionClass(e.target.value)}><option value="">Select Class</option>{collectionClasses.filter(c=>(Array.isArray(teacherPermissions.classAccess)?(profile?.classes||[]).filter(x=>teacherPermissions.classAccess.includes(x)):(profile?.classes||[])).includes(c)).map(c=><option value={c} key={c}>{getClassLabel(c)}</option>)}</select></label>
      <label style={labelStyle}>Search Student<input style={inputStyle} value={studentSearch} disabled={!collectionClass} onChange={e=>{setStudentSearch(e.target.value);setStudentId('');}} placeholder="Name / Admission / Father / Mobile"/></label>
      <label style={labelStyle}>Select Student<select style={inputStyle} disabled={!collectionClass} value={studentId} onChange={e=>changeStudent(e.target.value)}><option value="">{collectionClass?'Select Student':'First select class'}</option>{searchableCollectionStudents.map(st=><option value={st.id} key={st.id}>{st.name} · {st.admissionNo||'—'}</option>)}</select></label>
     </div>
@@ -424,8 +440,9 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
       <div style={{background:'#fff',border:'1px solid #e2e8f0',borderRadius:8,padding:10}}><small>Total Monthly Fee Balance</small><div style={{fontSize:18,fontWeight:800,color:feeSummary.totalDue>0?'#b91c1c':'#15803d'}}>{money(feeSummary.totalDue)}</div></div>
       <div style={{background:'#fff',border:'1px solid #e2e8f0',borderRadius:8,padding:10}}><small>Total Fees Received</small><div style={{fontSize:18,fontWeight:800,color:'#166534'}}>{money(feeSummary.totalPaid)}</div></div>
      </div>
-     <h4 style={{margin:'14px 0 6px'}}>Previous Fee Payments</h4>{renderTable(['Date','Session','Fee Type','Months','Received','Receipt No.'],feeSummary.history.map(p=>[p.paymentDate,p.academicYear,p.feeType,p.months||'—',money(p.amount),p.receiptNo||'—']))}
+     <h4 style={{margin:'14px 0 6px'}}>Previous Fee Payments</h4>{renderTable(['Date','Session','Fee Type','Months','Received','Receipt No.','Receipt'],feeSummary.history.map(p=>[p.paymentDate,p.academicYear,p.feeType,p.months||'—',money(p.amount),p.receiptNo||'—',(!isTeacher||teacherFeeCan('Print',p.className)||teacherFeeCan('Export',p.className))?<button type="button" style={secondary} onClick={()=>setViewReceipt(p)}>Open / PDF</button>:'Not permitted']))}
     </div>:<p style={{color:'#64748b'}}>Select an assigned class and student to view fee details.</p>}
+    {viewReceipt&&receiptCard(viewReceipt)}
    </>;
    return <>
     <form onSubmit={savePayment} style={formGrid}>
