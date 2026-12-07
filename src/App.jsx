@@ -241,7 +241,7 @@ export default function App(){
   if(isTeacher){
    const assignedClasses=Array.isArray(profile.classes)?profile.classes:[];
    const allowedClasses=Array.isArray(teacherPermissions.classAccess)?assignedClasses.filter(c=>teacherPermissions.classAccess.includes(c)):assignedClasses;
-   if(!(teacherCanAction('Students','View')||teacherCanAction('Admission','View')||teacherCanAction('Attendance','View')||teacherCanAction('Student Performance & Progress','View'))||!allowedClasses.length){setStudents([]);setStudentsLoading(false);return;}
+   if(!(teacherCanAction('Students','View')||teacherCanAction('Admission','View')||teacherCanAction('Attendance','View')||teacherCanAction('Fee Collection','View')||teacherCanAction('Student Performance & Progress','View'))||!allowedClasses.length){setStudents([]);setStudentsLoading(false);return;}
    const q=query(collection(db,'students'),where('schoolId','==',targetSchool),where('className','in',allowedClasses.slice(0,30)));
    return onSnapshot(q,snap=>{setStudents(snap.docs.map(d=>({id:d.id,...d.data()})));setStudentsLoading(false);},e=>{setStudentError('Students data load failed: '+e.message);setStudentsLoading(false);});
   }
