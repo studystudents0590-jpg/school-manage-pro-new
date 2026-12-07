@@ -51,7 +51,6 @@ const secondary={background:'#eef2ff',color:'#1e40af',border:0,borderRadius:8,pa
 const danger={background:'#fee2e2',color:'#b91c1c',border:0,borderRadius:8,padding:'9px 12px',fontWeight:600,cursor:'pointer'};
 const APP_OWNER_UID='axjtzbtoMzXJlqHUdUgZykDYgSw2';
 const migrateSchoolAdminLoginCall=httpsCallable(getFunctions(), 'migrateSchoolAdminLogin');
-const migrateTeacherLoginCall=httpsCallable(getFunctions(), 'migrateTeacherLogin');
 const normalizeParentPhone=value=>{let digits=String(value||'').replace(/\D/g,'');if(digits.length===10)digits='91'+digits;return digits;};
 const parentAuthEmail=value=>`parent${normalizeParentPhone(value)}@parents.schoolmanagerpro.app`;
 const schoolAdminAuthEmail=value=>`admin${normalizeParentPhone(value)}@admins.schoolmanagerpro.app`;
@@ -124,15 +123,13 @@ export default function App(){
     const teacherSnap=await withAuthTimeout(getDoc(doc(db,'teachers',p.teacherId)),'Verifying teacher record');
     if(!teacherSnap.exists()) throw new Error('Teacher record not found. Contact your School Admin.');
     let td=teacherSnap.data();
-    if(!td.teacherLoginEmail && current.emailVerified && (td.email||'').toLowerCase()===(current.email||'').toLowerCase() && td.teacherAuthUid===current.uid && isValidIndianMobile(td.phone)){
-     await withAuthTimeout(migrateTeacherLoginCall({}),'Migrating Teacher login to mobile number');
-     await withAuthTimeout(current.reload(),'Refreshing Teacher login');
-     await withAuthTimeout(current.getIdToken(true),'Refreshing Teacher security token');
-     const refreshedTeacher=await withAuthTimeout(getDoc(doc(db,'teachers',p.teacherId)),'Refreshing Teacher record');
-     if(refreshedTeacher.exists())td=refreshedTeacher.data();
-    }
-    const expectedTeacherLogin=(td.teacherLoginEmail||td.email||'').toLowerCase();
-    const teacherIdentityValid=td.teacherLoginEmail ? expectedTeacherLogin===(current.email||'').toLowerCase() : current.emailVerified && expectedTeacherLogin===(current.email||'').toLowerCase();
+    const expectedTeacherLogin=(td.teacherLoginEmail||'').toLowerCase();
+    // Teacher access is now mobile-alias-only. Legacy email accounts remain in
+    // Firebase Auth, but cannot enter the Teacher panel until School Admin
+    // provisions the mobile login from Teachers & Staff.
+    const teacherIdentityValid=!!td.teacherLoginEmail
+      && expectedTeacherLogin===(current.email||'').toLowerCase()
+      && td.teacherLoginPhone===p.phone;
     if(td.teacherAuthUid!==current.uid || td.status!=='Active' || !teacherIdentityValid) throw new Error('Teacher login is not active or no longer linked. Contact your School Admin.');
     authStage='Verifying school access';
     const schoolSnap=await withAuthTimeout(getDoc(doc(db,'schools',td.schoolId)),'Verifying teacher school');
@@ -292,7 +289,7 @@ export default function App(){
   return ()=>{cancelled=true;};
  },[user,profile,schools]);
 
- const handleLogin=async e=>{e.preventDefault();setAuthError('');if(selectedLoginRole==='student'){setAuthError('Student Login is not enabled yet. Student account linking and Student Portal access must be configured first.');return;}setLoginLoading(true);try{let loginId='';if(selectedLoginRole==='appowner'){loginId=email.trim().toLowerCase();}else if(email.includes('@')){loginId=email.trim().toLowerCase();}else{if(!isValidIndianMobile(email))throw new Error('Enter a valid 10-digit registered mobile number.');loginId=selectedLoginRole==='parent'?parentAuthEmail(email):selectedLoginRole==='teacher'?teacherAuthEmail(email):schoolAdminAuthEmail(email);}await signInWithEmailAndPassword(auth,loginId,password);}catch(e){setAuthError(e?.code==='auth/invalid-credential'?'Mobile number/email or password is incorrect. For an older account, try its previously registered email once or contact the App Owner/School Office.':friendly(e));}finally{setLoginLoading(false);}};
+ const handleLogin=async e=>{e.preventDefault();setAuthError('');if(selectedLoginRole==='student'){setAuthError('Student Login is not enabled yet. Student account linking and Student Portal access must be configured first.');return;}setLoginLoading(true);try{let loginId='';if(selectedLoginRole==='appowner'){loginId=email.trim().toLowerCase();}else{if(email.includes('@')){if(selectedLoginRole==='teacher')throw new Error('Teacher Login ke liye registered mobile number use karein. Email Login band kar diya gaya hai.');loginId=email.trim().toLowerCase();}else{if(!isValidIndianMobile(email))throw new Error('Enter a valid 10-digit registered mobile number.');loginId=selectedLoginRole==='parent'?parentAuthEmail(email):selectedLoginRole==='teacher'?teacherAuthEmail(email):schoolAdminAuthEmail(email);}}await signInWithEmailAndPassword(auth,loginId,password);}catch(e){setAuthError(e?.code==='auth/invalid-credential'?'Mobile number/email or password is incorrect. If this is an old Teacher account, ask the School Admin to create its mobile login in Teachers & Staff.':friendly(e));}finally{setLoginLoading(false);}};
  const handleForgotPassword=async e=>{e.preventDefault();setAuthError('');if(!email.trim()){setAuthError('Please enter your registered email address.');return;}setLoginLoading(true);try{await sendPasswordResetEmail(auth,email.trim().toLowerCase());setAuthError('Password reset link sent. Please check your email inbox and spam folder.');}catch(e){setAuthError(e?.code==='auth/user-not-found'?'No account was found with this email address.':e?.code==='auth/invalid-email'?'Please enter a valid email address.':friendly(e));}finally{setLoginLoading(false);}};
  const handleRegister=async e=>{
   e.preventDefault();setAuthError('');setLoginLoading(true);registrationInProgress.current=true;
@@ -508,7 +505,7 @@ export default function App(){
    {Object.entries({schoolName:'School Name',schoolCode:'School Code',address:'School Address',adminName:'School Admin Name',phone:'School Admin Mobile Number',email:'Contact Email (Optional)',password:'Create Password'}).map(([k,l])=><label key={k} className="auth-label">{l}<input required={!['email'].includes(k)} className="auth-input" type={k==='email'?'email':k==='password'?'password':'text'} inputMode={k==='phone'?'numeric':undefined} value={reg[k]} onChange={e=>setReg({...reg,[k]:e.target.value})} minLength={k==='password'?6:undefined} placeholder={k==='phone'?'Enter 10-digit mobile number':k==='email'?'Optional':' '}/></label>)}
    <p className="auth-help">Registration will be sent to Super Admin for approval.</p>
   </>:<>
-   <label className="auth-label">{selectedLoginRole==='appowner'?'App Owner Email Address':selectedLoginRole==='parent'?'Registered Parent Mobile Number':selectedLoginRole==='teacher'?'Registered Teacher Mobile Number':'Registered School Admin Mobile Number'}</label><input className="auth-input" type={selectedLoginRole==='appowner'?'email':'tel'} inputMode={selectedLoginRole==='appowner'?undefined:'numeric'} required value={email} onChange={e=>setEmail(e.target.value)} placeholder={selectedLoginRole==='appowner'?'Enter App Owner email':'Enter registered 10-digit mobile number (older accounts may use email)'}/>
+   <label className="auth-label">{selectedLoginRole==='appowner'?'App Owner Email Address':selectedLoginRole==='parent'?'Registered Parent Mobile Number':selectedLoginRole==='teacher'?'Registered Teacher Mobile Number':'Registered School Admin Mobile Number'}</label><input className="auth-input" type={selectedLoginRole==='appowner'?'email':'tel'} inputMode={selectedLoginRole==='appowner'?undefined:'numeric'} required value={email} onChange={e=>setEmail(e.target.value)} placeholder={selectedLoginRole==='appowner'?'Enter App Owner email':'Enter registered 10-digit mobile number'}/>
    {!forgotMode&&<><label className="auth-label">Password</label><input className="auth-input" type="password" required value={password} onChange={e=>setPassword(e.target.value)} placeholder="Enter password"/><div className="auth-login-options"><span>Use your registered account</span>{selectedLoginRole==='appowner'?<button type="button" onClick={()=>{setForgotMode(true);setAuthError('');}}>Forgot Password?</button>:<span>Forgot password? Contact your School Office / App Owner.</span>}</div></>}
    {forgotMode&&<p className="auth-help">We will email a secure password reset link to your registered email address.</p>}
   </>}
