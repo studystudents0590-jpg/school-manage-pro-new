@@ -50,7 +50,6 @@ const primary={background:'#2457d6',color:'#fff',border:0,borderRadius:8,padding
 const secondary={background:'#eef2ff',color:'#1e40af',border:0,borderRadius:8,padding:'10px 13px',fontWeight:600,cursor:'pointer'};
 const danger={background:'#fee2e2',color:'#b91c1c',border:0,borderRadius:8,padding:'9px 12px',fontWeight:600,cursor:'pointer'};
 const APP_OWNER_UID='axjtzbtoMzXJlqHUdUgZykDYgSw2';
-const migrateSchoolAdminLoginCall=httpsCallable(getFunctions(), 'migrateSchoolAdminLogin');
 const migrateTeacherLoginCall=httpsCallable(getFunctions(), 'migrateTeacherLogin');
 const normalizeParentPhone=value=>{let digits=String(value||'').replace(/\D/g,'');if(digits.length===10)digits='91'+digits;return digits;};
 const parentAuthEmail=value=>`parent${normalizeParentPhone(value)}@parents.schoolmanagerpro.app`;
@@ -172,12 +171,7 @@ export default function App(){
     } else if(verifiedSchoolData.status!=='Active') {
      throw new Error('This school is currently blocked or inactive. Contact the App Owner.');
     }
-    if(p.role==='schooladmin' && current.email!==schoolAdminAuthEmail(p.phone||verifiedSchoolData.adminPhone||verifiedSchoolData.phone) && isValidIndianMobile(p.phone||verifiedSchoolData.adminPhone||verifiedSchoolData.phone)){
-     const migrated=await withAuthTimeout(migrateSchoolAdminLoginCall({}),'Migrating School Admin login to mobile number');
-     await withAuthTimeout(current.reload(),'Refreshing School Admin login');
-     await withAuthTimeout(current.getIdToken(true),'Refreshing School Admin security token');
-     p={...p,email:migrated.data.email,phone:migrated.data.phone};
-    }
+    // School Admin keeps the registered Gmail login; never migrate it to mobile-based credentials.
    }
    const selectedRole=selectedLoginRoleRef.current;
    const roleMatches=selectedRole==='appowner'?(p.role==='superadmin'&&current.uid===APP_OWNER_UID):p.role===selectedRole;
@@ -293,7 +287,7 @@ export default function App(){
   return ()=>{cancelled=true;};
  },[user,profile,schools]);
 
- const handleLogin=async e=>{e.preventDefault();setAuthError('');if(selectedLoginRole==='student'){setAuthError('Student Login is not enabled yet. Student account linking and Student Portal access must be configured first.');return;}setLoginLoading(true);try{let loginId='';if(selectedLoginRole==='appowner'){loginId=email.trim().toLowerCase();}else if(email.includes('@')){loginId=email.trim().toLowerCase();}else{if(!isValidIndianMobile(email))throw new Error('Enter a valid 10-digit registered mobile number.');loginId=selectedLoginRole==='parent'?parentAuthEmail(email):selectedLoginRole==='teacher'?teacherAuthEmail(email):schoolAdminAuthEmail(email);}await signInWithEmailAndPassword(auth,loginId,password);}catch(e){setAuthError(e?.code==='auth/invalid-credential'?'Mobile number/email or password is incorrect. For an older account, try its previously registered email once or contact the App Owner/School Office.':friendly(e));}finally{setLoginLoading(false);}};
+ const handleLogin=async e=>{e.preventDefault();setAuthError('');if(selectedLoginRole==='student'){setAuthError('Student Login is not enabled yet. Student account linking and Student Portal access must be configured first.');return;}setLoginLoading(true);try{let loginId='';if(selectedLoginRole==='appowner'||selectedLoginRole==='schooladmin'){loginId=email.trim().toLowerCase();if(!/^\S+@\S+\.\S+$/.test(loginId))throw new Error(selectedLoginRole==='schooladmin'?'Enter the registered School Admin Gmail ID.':'Enter the App Owner email address.');}else{if(!isValidIndianMobile(email))throw new Error('Enter a valid 10-digit registered mobile number.');loginId=selectedLoginRole==='parent'?parentAuthEmail(email):teacherAuthEmail(email);}await signInWithEmailAndPassword(auth,loginId,password);}catch(e){setAuthError(e?.code==='auth/invalid-credential'?(selectedLoginRole==='schooladmin'?'Gmail ID or password is incorrect.':'Mobile number or password is incorrect.') :friendly(e));}finally{setLoginLoading(false);}};
  const handleForgotPassword=async e=>{e.preventDefault();setAuthError('');if(!email.trim()){setAuthError('Please enter your registered email address.');return;}setLoginLoading(true);try{await sendPasswordResetEmail(auth,email.trim().toLowerCase());setAuthError('Password reset link sent. Please check your email inbox and spam folder.');}catch(e){setAuthError(e?.code==='auth/user-not-found'?'No account was found with this email address.':e?.code==='auth/invalid-email'?'Please enter a valid email address.':friendly(e));}finally{setLoginLoading(false);}};
  const handleRegister=async e=>{
   e.preventDefault();setAuthError('');setLoginLoading(true);registrationInProgress.current=true;
@@ -303,7 +297,8 @@ export default function App(){
    if(reg.password.length<6)throw new Error('Password must contain at least 6 characters.');
    if(!isValidIndianMobile(reg.phone))throw new Error('Enter a valid 10-digit School Admin mobile number.');
    const cleanEmail=reg.email.trim().toLowerCase();
-   const loginEmail=schoolAdminAuthEmail(reg.phone);
+   if(!/^\S+@\S+\.\S+$/.test(cleanEmail))throw new Error('Enter a valid School Admin Gmail ID. This will be your login ID.');
+   const loginEmail=cleanEmail;
    const cred=await createUserWithEmailAndPassword(auth,loginEmail,reg.password);created=cred.user;
    const schoolRef=await addDoc(collection(db,'schools'),{name:reg.schoolName.trim(),code:reg.schoolCode.trim().toUpperCase(),city:reg.address.trim(),phone:normalizeParentPhone(reg.phone),adminPhone:normalizeParentPhone(reg.phone),contactEmail:cleanEmail,adminName:reg.adminName.trim(),ownerUid:cred.user.uid,status:'Pending',createdAt:serverTimestamp()});
    createdSchoolId=schoolRef.id;
@@ -312,9 +307,9 @@ export default function App(){
    await signOut(auth);
    setEmail(reg.phone);setPassword('');setReg({schoolName:'',schoolCode:'',address:'',adminName:'',email:'',phone:'',password:''});
    setShowRegister(false);
-   setAuthError('Registration submitted successfully. After App Owner approval, log in using your mobile number and password.');
+   setAuthError('Registration submitted successfully. After App Owner approval, log in using your Gmail ID and password.');
   }catch(e){
-   let message=e?.code==='auth/email-already-in-use'?'This mobile number already has a School Admin Login. Use Login or contact the App Owner.':friendly(e);
+   let message=e?.code==='auth/email-already-in-use'?'This Gmail ID already has a School Admin Login. Use Login or contact the App Owner.':friendly(e);
    if(created&&!createdSchoolId){
     try{await deleteParentAuthUser(created);}catch(cleanupError){console.error('School Admin Auth cleanup failed:',cleanupError);message+=' The incomplete Firebase login could not be cleared; contact the App Owner before retrying.';}
    }else if(created&&createdSchoolId){
@@ -513,10 +508,10 @@ export default function App(){
    <div className="auth-role-hint">Select your role and sign in using your registered credentials.</div>
   </>}
   {showTeacherRegister?<><p className="auth-help">Use the same email address your School Admin entered in your teacher record. Verify your email before logging in.</p><label className="auth-label">Teacher Email Address</label><input className="auth-input" type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="Enter email added by School Admin"/><label className="auth-label">Create Password</label><input className="auth-input" type="password" minLength={6} required value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 6 characters"/></>:showRegister? <>
-   {Object.entries({schoolName:'School Name',schoolCode:'School Code',address:'School Address',adminName:'School Admin Name',phone:'School Admin Mobile Number',email:'Contact Email (Optional)',password:'Create Password'}).map(([k,l])=><label key={k} className="auth-label">{l}<input required={!['email'].includes(k)} className="auth-input" type={k==='email'?'email':k==='password'?'password':'text'} inputMode={k==='phone'?'numeric':undefined} value={reg[k]} onChange={e=>setReg({...reg,[k]:e.target.value})} minLength={k==='password'?6:undefined} placeholder={k==='phone'?'Enter 10-digit mobile number':k==='email'?'Optional':' '}/></label>)}
+   {Object.entries({schoolName:'School Name',schoolCode:'School Code',address:'School Address',adminName:'School Admin Name',phone:'School Admin Mobile Number',email:'School Admin Gmail ID (Login Email)',password:'Create Password'}).map(([k,l])=><label key={k} className="auth-label">{l}<input required className="auth-input" type={k==='email'?'email':k==='password'?'password':'text'} inputMode={k==='phone'?'numeric':k==='email'?'email':undefined} autoCapitalize={k==='email'?'none':undefined} value={reg[k]} onChange={e=>setReg({...reg,[k]:e.target.value})} minLength={k==='password'?6:undefined} placeholder={k==='phone'?'Enter 10-digit mobile number':k==='email'?'Enter Gmail ID for School Admin login':' '}/></label>)}
    <p className="auth-help">Registration will be sent to Super Admin for approval.</p>
   </>:<>
-   <label className="auth-label">{selectedLoginRole==='appowner'?'App Owner Email Address':selectedLoginRole==='parent'?'Registered Parent Mobile Number':selectedLoginRole==='teacher'?'Registered Teacher Mobile Number':'Registered School Admin Mobile Number'}</label><input className="auth-input" type={selectedLoginRole==='appowner'?'email':'tel'} inputMode={selectedLoginRole==='appowner'?undefined:'numeric'} required value={email} onChange={e=>setEmail(e.target.value)} placeholder={selectedLoginRole==='appowner'?'Enter App Owner email':'Enter registered 10-digit mobile number (older accounts may use email)'}/>
+   <label className="auth-label">{selectedLoginRole==='appowner'?'App Owner Email Address':selectedLoginRole==='schooladmin'?'Registered School Admin Gmail ID':selectedLoginRole==='parent'?'Registered Parent Mobile Number':'Registered Teacher Mobile Number'}</label><input className="auth-input" type={selectedLoginRole==='appowner'||selectedLoginRole==='schooladmin'?'email':'tel'} inputMode={selectedLoginRole==='appowner'||selectedLoginRole==='schooladmin'?'email':'numeric'} autoCapitalize={selectedLoginRole==='schooladmin'||selectedLoginRole==='appowner'?'none':undefined} autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)} placeholder={selectedLoginRole==='appowner'?'Enter App Owner email':selectedLoginRole==='schooladmin'?'Enter registered School Admin Gmail ID':'Enter registered 10-digit mobile number'}/>
    {!forgotMode&&<><label className="auth-label">Password</label><input className="auth-input" type="password" required value={password} onChange={e=>setPassword(e.target.value)} placeholder="Enter password"/><div className="auth-login-options"><span>Use your registered account</span>{selectedLoginRole==='appowner'?<button type="button" onClick={()=>{setForgotMode(true);setAuthError('');}}>Forgot Password?</button>:<span>Forgot password? Contact your School Office / App Owner.</span>}</div></>}
    {forgotMode&&<p className="auth-help">We will email a secure password reset link to your registered email address.</p>}
   </>}
