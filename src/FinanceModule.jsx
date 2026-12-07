@@ -242,7 +242,22 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
   try{
    setError('');
    // Refresh this school's payment records from Firestore before saving, so stale UI data cannot silently allow a repeated monthly payment.
-   const freshSnapshot=await getDocs(query(collection(db,'feePayments'),where('schoolId','==',schoolId)));
+   // Firestore Security Rules are not filters. A teacher cannot read every
+   // payment in a school and then filter it in JavaScript. Keep the refresh
+   // query constrained to the teacher's explicitly permitted classes, just
+   // like the live feePayments listener above.
+   const teacherAllowedClasses=Array.isArray(profile?.classes)
+     ? profile.classes.filter(c=>Array.isArray(teacherPermissions.classAccess)
+       ? teacherPermissions.classAccess.includes(c)
+       : true)
+     : [];
+   if(isTeacher&&!teacherAllowedClasses.includes(collectionClass)){
+     throw new Error('This class is not included in your Fee Collection access. Please ask School Admin to check Class Access.');
+   }
+   const freshPaymentsQuery=isTeacher
+     ? query(collection(db,'feePayments'),where('schoolId','==',schoolId),where('className','in',teacherAllowedClasses.slice(0,30)))
+     : query(collection(db,'feePayments'),where('schoolId','==',schoolId));
+   const freshSnapshot=await getDocs(freshPaymentsQuery);
    const freshPayments=freshSnapshot.docs.map(d=>({id:d.id,...d.data()})).filter(p=>p.status!=='cancelled'&&p.studentId===selectedStudent.id&&String(p.academicYear||'')===String(year));
    const itemsToCheck=[{feeType,months:months.join(', ')}];
    if(includeVanTogether)itemsToCheck.push({feeType:'Monthly Van Fee',months:vanMonths.join(', ')});
