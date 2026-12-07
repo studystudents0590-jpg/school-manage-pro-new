@@ -7,7 +7,7 @@ const inputStyle={width:'100%',padding:11,border:'1px solid #cbd5e1',borderRadiu
 const labelStyle={display:'block',fontWeight:600,fontSize:13,color:'#334155',marginBottom:6};
 const primary={background:'#2457d6',color:'#fff',border:0,borderRadius:8,padding:'10px 15px',fontWeight:700,cursor:'pointer'};
 const secondary={background:'#eef2ff',color:'#1e40af',border:0,borderRadius:8,padding:'10px 13px',fontWeight:600,cursor:'pointer'};
-export default function FinanceModule({active,schoolId,schoolName,students,profile,isTeacher=false,teacherPermissions={},onBack}){
+export default function FinanceModule({active,schoolId,schoolName,students,profile,userId='',isTeacher=false,teacherPermissions={},onBack}){
  const todayLocal=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
  const [payments,setPayments]=useState([]),[structures,setStructures]=useState([]),[discounts,setDiscounts]=useState([]),[expenses,setExpenses]=useState([]);
  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[message,setMessage]=useState(''),[paymentSaving,setPaymentSaving]=useState(false);
@@ -49,9 +49,13 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
  const teacherFeeCan=(action,classValue='')=>{
   if(!isTeacher)return true;
   const key=`Fee Collection: ${action}`;
-  const has=Object.prototype.hasOwnProperty.call(teacherPermissions,key)
-    ? teacherPermissions[key]===true
-    : (action==='View' && teacherPermissions['Fee Collection']===true);
+  const has=action==='View'
+    ? (teacherPermissions['Fee Status: View']===true
+      || teacherPermissions['Fee Collection: View']===true
+      || teacherPermissions['Fee Collection']===true)
+    : (Object.prototype.hasOwnProperty.call(teacherPermissions,key)
+      ? teacherPermissions[key]===true
+      : false);
   const classes=Array.isArray(teacherPermissions.classAccess)
     ? (Array.isArray(profile?.classes)?profile.classes:[]).filter(c=>teacherPermissions.classAccess.includes(c))
     : (Array.isArray(profile?.classes)?profile.classes:[]);
@@ -294,7 +298,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
   if(!reason?.trim())return setError('Correction reason is required.');
   if(!window.confirm(`Confirm correction?\nOld amount: ₹${Number(p.amount||0)}\nNew amount: ₹${amountValue}\nThis will be saved in audit history.`))return;
   try{
-   await addDoc(collection(db,'feePaymentAudit'),{schoolId,action:'EDIT',paymentId:p.id,receiptNo:p.receiptNo||'',studentId:p.studentId||'',studentName:p.studentName||'',before:{amount:Number(p.amount||0),months:p.months||'',feeType:p.feeType||'',paymentDate:p.paymentDate||'',paymentMode:p.paymentMode||''},after:{amount:amountValue,months:nextMonths.trim(),feeType:p.feeType||'',paymentDate:p.paymentDate||'',paymentMode:p.paymentMode||''},reason:reason.trim(),changedBy:paymentActor,changedAt:serverTimestamp()});
+   await addDoc(collection(db,'feePaymentAudit'),{schoolId,className:p.className||'',actorUid:userId||'',action:'EDIT',paymentId:p.id,receiptNo:p.receiptNo||'',studentId:p.studentId||'',studentName:p.studentName||'',before:{amount:Number(p.amount||0),months:p.months||'',feeType:p.feeType||'',paymentDate:p.paymentDate||'',paymentMode:p.paymentMode||''},after:{amount:amountValue,months:nextMonths.trim(),feeType:p.feeType||'',paymentDate:p.paymentDate||'',paymentMode:p.paymentMode||''},reason:reason.trim(),changedBy:paymentActor,changedAt:serverTimestamp()});
    await updateDoc(doc(db,'feePayments',p.id),{amount:amountValue,months:nextMonths.trim(),corrected:true,correctedAt:serverTimestamp(),correctedBy:paymentActor,correctionReason:reason.trim()});
    setMessage('Payment corrected. Original values are saved in audit history.');
   }catch(e){setError(`Correction failed: ${e.message}`);}
@@ -306,7 +310,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
   if(!reason?.trim())return setError('Cancellation reason is required.');
   if(!window.confirm(`Cancel payment ${p.receiptNo||''} of ₹${Number(p.amount||0)}? It will no longer count as paid.`))return;
   try{
-   await addDoc(collection(db,'feePaymentAudit'),{schoolId,action:'CANCEL',paymentId:p.id,receiptNo:p.receiptNo||'',studentId:p.studentId||'',studentName:p.studentName||'',before:{amount:Number(p.amount||0),months:p.months||'',status:p.status||'paid'},reason:reason.trim(),changedBy:paymentActor,changedAt:serverTimestamp()});
+   await addDoc(collection(db,'feePaymentAudit'),{schoolId,className:p.className||'',actorUid:userId||'',action:'CANCEL',paymentId:p.id,receiptNo:p.receiptNo||'',studentId:p.studentId||'',studentName:p.studentName||'',before:{amount:Number(p.amount||0),months:p.months||'',status:p.status||'paid'},reason:reason.trim(),changedBy:paymentActor,changedAt:serverTimestamp()});
    await updateDoc(doc(db,'feePayments',p.id),{status:'cancelled',cancelledAt:serverTimestamp(),cancelledBy:paymentActor,cancellationReason:reason.trim()});
    setMessage('Payment cancelled. It will be excluded from paid totals.');
   }catch(e){setError(`Cancellation failed: ${e.message}`);}
@@ -321,7 +325,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
   if(!reason?.trim())return setError('Refund reason is required.');
   if(!window.confirm(`Record refund of ₹${refundAmount}? This will reduce net paid amount.`))return;
   try{
-   await addDoc(collection(db,'feePaymentAudit'),{schoolId,action:'REFUND',paymentId:p.id,receiptNo:p.receiptNo||'',studentId:p.studentId||'',studentName:p.studentName||'',refundAmount,reason:reason.trim(),changedBy:paymentActor,changedAt:serverTimestamp()});
+   await addDoc(collection(db,'feePaymentAudit'),{schoolId,className:p.className||'',actorUid:userId||'',action:'REFUND',paymentId:p.id,receiptNo:p.receiptNo||'',studentId:p.studentId||'',studentName:p.studentName||'',refundAmount,reason:reason.trim(),changedBy:paymentActor,changedAt:serverTimestamp()});
    await addDoc(collection(db,'feePayments'),{schoolId,studentId:p.studentId,studentName:p.studentName||'',admissionNo:p.admissionNo||'',className:p.className||'',paymentDate:new Date().toISOString().slice(0,10),academicYear:p.academicYear||year,paymentMode:'Refund',feeType:`Refund - ${p.feeType||'Fee'}`,amount:-refundAmount,months:p.months||'',receiptNo:`RF-${Date.now()}`,status:'paid',refundForPaymentId:p.id,notes:reason.trim(),createdBy:paymentActor,createdAt:serverTimestamp()});
    setMessage('Refund entry saved. Net paid total has been reduced.');
   }catch(e){setError(`Refund failed: ${e.message}`);}
@@ -442,7 +446,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
   if(active==='Fee Collection'){
    const feeSummary=selectedStudent?getStudentFeeSummary(selectedStudent):null;
    if(isTeacher&&!teacherFeeCan('Add'))return <>
-    <div style={{background:'#eff6ff',border:'1px solid #bfdbfe',borderRadius:10,padding:12,color:'#1e40af',fontSize:13}}><b>Fee Collection – View Only</b><div>You can view fee status and payment history for the classes assigned by School Admin. Add/Edit/Delete controls appear only when separately permitted.</div></div>
+    <div style={{background:'#eff6ff',border:'1px solid #bfdbfe',borderRadius:10,padding:12,color:'#1e40af',fontSize:13}}><b>Fee Status – View Only</b><div>You can view fee status and payment history for the classes assigned by School Admin. Add/Edit/Delete controls appear only when separately permitted.</div></div>
     <div style={formGrid}>
      <label style={labelStyle}>Assigned Class<select style={inputStyle} value={collectionClass} onChange={e=>changeCollectionClass(e.target.value)}><option value="">Select Class</option>{collectionClasses.filter(c=>(Array.isArray(teacherPermissions.classAccess)?(profile?.classes||[]).filter(x=>teacherPermissions.classAccess.includes(x)):(profile?.classes||[])).includes(c)).map(c=><option value={c} key={c}>{getClassLabel(c)}</option>)}</select></label>
      <label style={labelStyle}>Search Student<input style={inputStyle} value={studentSearch} disabled={!collectionClass} onChange={e=>{setStudentSearch(e.target.value);setStudentId('');}} placeholder="Name / Admission / Father / Mobile"/></label>
