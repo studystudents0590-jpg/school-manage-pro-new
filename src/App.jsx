@@ -234,7 +234,14 @@ export default function App(){
   setStudentsLoading(true);setStudentError('');
   if(isTeacher){
    const assignedClasses=Array.isArray(profile.classes)?profile.classes:[];
-   const allowedClasses=Array.isArray(teacherPermissions.classAccess)?assignedClasses.filter(c=>teacherPermissions.classAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(c))):assignedClasses;
+   // Apply the persisted Individual User class restriction from schoolPermissions.
+   // The permission document is live-subscribed, so changes update this query
+   // immediately and remain effective on every later login.
+   const individualUserEntry=permissionDoc?.users?.[user.uid]||{};
+   const savedClassAccess=Array.isArray(individualUserEntry.classAccess)
+     ? individualUserEntry.classAccess
+     : (Array.isArray(teacherPermissions.classAccess)?teacherPermissions.classAccess:assignedClasses);
+   const allowedClasses=assignedClasses.filter(c=>savedClassAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));
    if(!(teacherCanAction('Students','View')||teacherCanAction('Admission','View')||teacherCanAction('Attendance','View')||teacherCanAction('Fee Collection','View')||teacherCanAction('Fee Status','View')||teacherCanAction('Student Performance & Progress','View'))||!allowedClasses.length){setStudents([]);setStudentsLoading(false);return;}
    const studentClassValues=[...new Set(allowedClasses.flatMap(classAliases))];
    const q=query(collection(db,'students'),where('schoolId','==',targetSchool),where('className','in',studentClassValues.slice(0,30)));
@@ -242,7 +249,7 @@ export default function App(){
   }
   const q=query(collection(db,'students'),where('schoolId','==',targetSchool));
   return onSnapshot(q,snap=>{setStudents(snap.docs.map(d=>({id:d.id,...d.data()})));setStudentsLoading(false);},e=>{setStudentError('Students data load failed: '+e.message);setStudentsLoading(false);});
- },[user,profile,school]);
+ },[user,profile,school,permissionDoc]);
 
  // Load the selected school's academic session and its configured classes/sections.
  // This keeps the Admission form connected to the same setup used by Classes & Sections.
