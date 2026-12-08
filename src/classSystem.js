@@ -43,3 +43,19 @@ export const getClassOptionsWithLegacy = values => {
     .sort(compareClasses);
   return [...CLASS_OPTIONS, ...extras.map(value => ({ value, label: value }))];
 };
+
+// Treat common legacy class labels as the same stored class value.
+export const normalizeClassKey = value => {
+  const raw = String(value ?? '').trim().toLowerCase().replace(/^class\s+/, '');
+  const ordinal = raw.match(/^(\d+)(st|nd|rd|th)$/);
+  const numeric = ordinal ? ordinal[1] : raw;
+  return /^\d+$/.test(numeric) ? String(Number(numeric)) : raw;
+};
+
+export const classAliases = value => {
+  const key = normalizeClassKey(value);
+  if (!/^\d+$/.test(key) || Number(key) < 1 || Number(key) > 12) return [String(value ?? '').trim()].filter(Boolean);
+  const n = Number(key);
+  const suffix = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({1:'st',2:'nd',3:'rd'}[n % 10] || 'th');
+  return [...new Set([key, `${key}${suffix}`, `Class ${key}`, `Class ${key}${suffix}`, `${key}th`])];
+};
