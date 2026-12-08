@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { addDoc, collection, doc, onSnapshot, query, serverTimestamp, updateDoc, where, writeBatch, setDoc, getDoc, getDocs } from 'firebase/firestore';
 import { db } from './firebase';
-import { CLASS_OPTIONS, getClassLabel, getClassOptionsWithLegacy } from './classSystem';
+import { CLASS_OPTIONS, getClassLabel, getClassOptionsWithLegacy, normalizeClassKey } from './classSystem';
 const money=n=>'₹'+Number(n||0).toLocaleString('en-IN',{maximumFractionDigits:2});
 const inputStyle={width:'100%',padding:11,border:'1px solid #cbd5e1',borderRadius:8,boxSizing:'border-box',fontSize:14,background:'#fff'};
 const labelStyle={display:'block',fontWeight:600,fontSize:13,color:'#334155',marginBottom:6};
@@ -29,7 +29,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
   if(!schoolId){setLoading(false);return;}
   setLoading(true);setError('');
   const assignedTeacherClasses=Array.isArray(profile?.classes)?profile.classes:[];
-  const allowedTeacherClasses=Array.isArray(teacherPermissions.classAccess)?assignedTeacherClasses.filter(c=>teacherPermissions.classAccess.includes(c)):assignedTeacherClasses;
+  const allowedTeacherClasses=Array.isArray(teacherPermissions.classAccess)?assignedTeacherClasses.filter(c=>teacherPermissions.classAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(c))):assignedTeacherClasses;
   if(isTeacher&&!allowedTeacherClasses.length){setPayments([]);setStructures([]);setDiscounts([]);setExpenses([]);setLoading(false);return;}
   const refs=isTeacher?[['feePayments',setPayments],['feeStructures',setStructures]]:[['feePayments',setPayments],['feeStructures',setStructures],['feeDiscounts',setDiscounts],['schoolExpenses',setExpenses]];
   const unsubs=refs.map(([name,setter])=>{
@@ -57,7 +57,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
       ? teacherPermissions[key]===true
       : false);
   const classes=Array.isArray(teacherPermissions.classAccess)
-    ? (Array.isArray(profile?.classes)?profile.classes:[]).filter(c=>teacherPermissions.classAccess.includes(c))
+    ? (Array.isArray(profile?.classes)?profile.classes:[]).filter(c=>teacherPermissions.classAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(c)))
     : (Array.isArray(profile?.classes)?profile.classes:[]);
   return has && (!classValue || classes.includes(classValue));
  };
@@ -253,7 +253,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
    // like the live feePayments listener above.
    const teacherAllowedClasses=Array.isArray(profile?.classes)
      ? profile.classes.filter(c=>Array.isArray(teacherPermissions.classAccess)
-       ? teacherPermissions.classAccess.includes(c)
+       ? teacherPermissions.classAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(c))
        : true)
      : [];
    if(isTeacher&&!teacherAllowedClasses.includes(collectionClass)){
@@ -448,7 +448,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
    if(isTeacher&&!teacherFeeCan('Add'))return <>
     <div style={{background:'#eff6ff',border:'1px solid #bfdbfe',borderRadius:10,padding:12,color:'#1e40af',fontSize:13}}><b>Fee Status – View Only</b><div>You can view fee status and payment history for the classes assigned by School Admin. Add/Edit/Delete controls appear only when separately permitted.</div></div>
     <div style={formGrid}>
-     <label style={labelStyle}>Assigned Class<select style={inputStyle} value={collectionClass} onChange={e=>changeCollectionClass(e.target.value)}><option value="">Select Class</option>{collectionClasses.filter(c=>(Array.isArray(teacherPermissions.classAccess)?(profile?.classes||[]).filter(x=>teacherPermissions.classAccess.includes(x)):(profile?.classes||[])).includes(c)).map(c=><option value={c} key={c}>{getClassLabel(c)}</option>)}</select></label>
+     <label style={labelStyle}>Assigned Class<select style={inputStyle} value={collectionClass} onChange={e=>changeCollectionClass(e.target.value)}><option value="">Select Class</option>{collectionClasses.filter(c=>(Array.isArray(teacherPermissions.classAccess)?(profile?.classes||[]).filter(x=>teacherPermissions.classAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(x))):(profile?.classes||[])).includes(c)).map(c=><option value={c} key={c}>{getClassLabel(c)}</option>)}</select></label>
      <label style={labelStyle}>Search Student<input style={inputStyle} value={studentSearch} disabled={!collectionClass} onChange={e=>{setStudentSearch(e.target.value);setStudentId('');}} placeholder="Name / Admission / Father / Mobile"/></label>
      <label style={labelStyle}>Select Student<select style={inputStyle} disabled={!collectionClass} value={studentId} onChange={e=>changeStudent(e.target.value)}><option value="">{collectionClass?'Select Student':'First select class'}</option>{searchableCollectionStudents.map(st=><option value={st.id} key={st.id}>{st.name} · {st.admissionNo||'—'}</option>)}</select></label>
     </div>
