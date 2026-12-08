@@ -16,7 +16,7 @@ const styles = {
   button:{padding:'10px 14px',border:0,borderRadius:8,background:'#2457d6',color:'#fff',fontWeight:700,cursor:'pointer'},
   muted:{color:'#64748b',fontSize:13}
 };
-export default function AttendanceModule({ schoolId, schoolName, profile, students=[], studentsLoading=false, isTeacher=false, onBack }) {
+export default function AttendanceModule({ schoolId, schoolName, profile, students=[], studentsLoading=false, isTeacher=false, assignedClasses=[], canAddAttendance=false, canEditAttendance=false, onBack }) {
   const [date,setDate]=useState(today());
   const [className,setClassName]=useState('');
   const [records,setRecords]=useState([]);
@@ -28,10 +28,11 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
 
   const availableClasses=useMemo(()=>{
     const fromStudents=students.map(s=>s.className).filter(Boolean);
-    const assigned=Array.isArray(profile?.classes)?profile.classes:[];
-    const values=isTeacher ? assigned.filter(c=>fromStudents.includes(c)) : fromStudents;
-    return getClassOptionsWithLegacy([...CLASS_LIST,...values]).map(x=>x.value).filter(c=>values.includes(c)||(!isTeacher&&fromStudents.includes(c))).sort(compareClasses);
-  },[students,profile,isTeacher]);
+    const assigned=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
+    // Show assigned classes even while the student query is still loading or returns no rows.
+    const values=isTeacher ? assigned : fromStudents;
+    return getClassOptionsWithLegacy([...CLASS_LIST,...values]).map(x=>x.value).filter(c=>values.includes(c)).sort(compareClasses);
+  },[students,profile,isTeacher,assignedClasses]);
   useEffect(()=>{
     if(!className && availableClasses.length) setClassName(availableClasses[0]);
     else if(className && !availableClasses.includes(className)) setClassName(availableClasses[0]||'');
@@ -43,14 +44,24 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
       setLoading(true);setError('');
       if(!schoolId){setRecords([]);setLoading(false);setError('School select nahi hai.');return;}
       try{
-        const snap=await getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId)));
-        if(active) setRecords(snap.docs.map(d=>({id:d.id,...d.data()})));
+        let docs=[];
+        if(isTeacher){
+          const classes=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
+          if(!classes.length) throw new Error('Aapki koi assigned class nahi mili. School Admin se class assignment check karayein.');
+          const chunks=[]; for(let i=0;i<classes.length;i+=30) chunks.push(classes.slice(i,i+30));
+          const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',group)))));
+          docs=snaps.flatMap(snap=>snap.docs);
+        } else {
+          const snap=await getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId)));
+          docs=snap.docs;
+        }
+        if(active) setRecords(docs.map(d=>({id:d.id,...d.data()})));
       }catch(e){if(active)setError('Attendance load nahi hui: '+(e?.message||'Unknown error'));}
       finally{if(active)setLoading(false);}
     }
     load();
     return()=>{active=false;};
-  },[schoolId]);
+  },[schoolId,isTeacher,assignedClasses,profile]);
 
   const classStudents=useMemo(()=>students
     .filter(s=>(s.status||'Active')==='Active'&&!s.passedOut&&s.className===className)
@@ -83,6 +94,9 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
       const writes=classStudents.filter(s=>['Present','Absent','Leave'].includes(draft[s.id])).map(s=>{
         const id=`${encodeURIComponent(schoolId)}_${date}_${encodeURIComponent(s.id)}`;
         const old=records.find(r=>r.studentId===s.id&&r.date===date);
+        const isExisting=!!old;
+        if(isTeacher && isExisting && !canEditAttendance) throw new Error('Attendance Edit permission required to update an already saved record.');
+        if(isTeacher && !isExisting && !canAddAttendance) throw new Error('Attendance Add permission required to save a new record.');
         return setDoc(doc(db,'attendanceRecords',id),{
           schoolId,schoolName:schoolName||'',studentId:s.id,
           studentName:s.name||s.studentName||'',className,section:s.section||'',
@@ -92,8 +106,14 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
         },{merge:true});
       });
       await Promise.all(writes);
-      const snap=await getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId)));
-      setRecords(snap.docs.map(d=>({id:d.id,...d.data()})));
+      let docs=[];
+      if(isTeacher){
+        const classes=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
+        const chunks=[]; for(let i=0;i<classes.length;i+=30) chunks.push(classes.slice(i,i+30));
+        const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',group)))));
+        docs=snaps.flatMap(snap=>snap.docs);
+      } else { const snap=await getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId))); docs=snap.docs; }
+      setRecords(docs.map(d=>({id:d.id,...d.data()})));
       setMessage('Attendance save/update ho gayi. Present percentage bhi update ho gaya.');
     }catch(e){setError('Attendance save nahi hui: '+(e?.message||'Unknown error'));}
     finally{setSaving(false);}
