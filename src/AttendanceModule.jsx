@@ -106,7 +106,17 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
           previousStatus:old?.status||'Not Marked'
         },{merge:true});
       });
+      if(!writes.length) throw new Error('Kisi student ka Present, Absent ya Leave status select nahi hai.');
       await Promise.all(writes);
+      // Reflect committed values immediately; then refresh authoritative records.
+      const committedAt=new Date();
+      const savedRows=classStudents.filter(s=>['Present','Absent','Leave'].includes(draft[s.id])).map(s=>({
+        id:`${encodeURIComponent(schoolId)}_${date}_${encodeURIComponent(s.id)}`,
+        schoolId,schoolName:schoolName||'',studentId:s.id,studentName:s.name||s.studentName||'',
+        className,section:s.section||'',date,status:draft[s.id],markedBy:auth.currentUser?.uid||'',
+        markedByRole:profile?.role||'',updatedAt:committedAt,previousStatus:records.find(r=>r.studentId===s.id&&r.date===date)?.status||'Not Marked'
+      }));
+      setRecords(previous=>[...previous.filter(r=>!(r.date===date&&normalizeClassKey(r.className)===normalizeClassKey(className)&&savedRows.some(s=>s.studentId===r.studentId))),...savedRows]);
       let docs=[];
       if(isTeacher){
         const classes=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
@@ -115,8 +125,11 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
         docs=snaps.flatMap(snap=>snap.docs);
       } else { const snap=await getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId))); docs=snap.docs; }
       setRecords(docs.map(d=>({id:d.id,...d.data()})));
-      setMessage('Attendance save/update ho gayi. Present percentage bhi update ho gaya.');
-    }catch(e){setError('Attendance save nahi hui: '+(e?.message||'Unknown error'));}
+      setMessage('Attendance successfully saved. Present percentage update ho gaya.');
+    }catch(e){
+      const detail=e?.message||'Unknown error';
+      setError('Attendance save/refresh mein problem: '+detail);
+    }
     finally{setSaving(false);}
   };
   const setAll=status=>setDraft(Object.fromEntries(classStudents.map(s=>[s.id,status])));
