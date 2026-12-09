@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { collection, doc, getDocs, query, where, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db, auth } from './firebase';
-import { CLASS_LIST, getClassLabel, getClassOptionsWithLegacy, compareClasses, normalizeClassKey, classAliases } from './classSystem.js';
+import { CLASS_LIST, getClassLabel, getClassOptionsWithLegacy, compareClasses, normalizeClassKey } from './classSystem.js';
 
 const today = () => {
   const d = new Date();
@@ -49,8 +49,12 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
         if(isTeacher){
           const classes=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
           if(!classes.length) throw new Error('Aapki koi assigned class nahi mili. School Admin se class assignment check karayein.');
-          const chunks=[]; for(let i=0;i<classes.length;i+=30) chunks.push(classes.slice(i,i+30));
-          const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',[...new Set(group.flatMap(value=>classAliases(value)).map(value=>String(value||'').trim()).filter(Boolean))].slice(0,30))))));
+          // Firestore Rules are not filters. Query only the exact classes assigned
+          // to this teacher; classAliases() adds unassigned legacy labels and makes
+          // Firestore reject the entire query as potentially unauthorized.
+          const allowedClasses=[...new Set(classes.map(value=>String(value||'').trim()).filter(Boolean))];
+          const chunks=[]; for(let i=0;i<allowedClasses.length;i+=30) chunks.push(allowedClasses.slice(i,i+30));
+          const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',group)))));
           docs=snaps.flatMap(snap=>snap.docs);
         } else {
           const snap=await getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId)));
@@ -121,8 +125,10 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
       let docs=[];
       if(isTeacher){
         const classes=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
-        const chunks=[]; for(let i=0;i<classes.length;i+=30) chunks.push(classes.slice(i,i+30));
-        const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',[...new Set(group.flatMap(value=>classAliases(value)).map(value=>String(value||'').trim()).filter(Boolean))].slice(0,30))))));
+        // Refresh with the same exact assigned-class constraints used by Rules.
+        const allowedClasses=[...new Set(classes.map(value=>String(value||'').trim()).filter(Boolean))];
+        const chunks=[]; for(let i=0;i<allowedClasses.length;i+=30) chunks.push(allowedClasses.slice(i,i+30));
+        const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',group)))));
         docs=snaps.flatMap(snap=>snap.docs);
       } else { const snap=await getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId))); docs=snap.docs; }
       setRecords(docs.map(d=>({id:d.id,...d.data()})));
