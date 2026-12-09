@@ -234,14 +234,7 @@ export default function App(){
   setStudentsLoading(true);setStudentError('');
   if(isTeacher){
    const assignedClasses=Array.isArray(profile.classes)?profile.classes:[];
-   // Apply the persisted Individual User class restriction from schoolPermissions.
-   // The permission document is live-subscribed, so changes update this query
-   // immediately and remain effective on every later login.
-   const individualUserEntry=permissionDoc?.users?.[user.uid]||{};
-   const savedClassAccess=Array.isArray(individualUserEntry.classAccess)
-     ? individualUserEntry.classAccess
-     : (Array.isArray(teacherPermissions.classAccess)?teacherPermissions.classAccess:assignedClasses);
-   const allowedClasses=assignedClasses.filter(c=>savedClassAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));
+   const allowedClasses=Array.isArray(teacherPermissions.classAccess)?assignedClasses.filter(c=>teacherPermissions.classAccess.includes(c)):assignedClasses;
    if(!(teacherCanAction('Students','View')||teacherCanAction('Admission','View')||teacherCanAction('Attendance','View')||teacherCanAction('Fee Collection','View')||teacherCanAction('Fee Status','View')||teacherCanAction('Student Performance & Progress','View'))||!allowedClasses.length){setStudents([]);setStudentsLoading(false);return;}
    const studentClassValues=[...new Set(allowedClasses.flatMap(classAliases))];
    const q=query(collection(db,'students'),where('schoolId','==',targetSchool),where('className','in',studentClassValues.slice(0,30)));
@@ -249,7 +242,7 @@ export default function App(){
   }
   const q=query(collection(db,'students'),where('schoolId','==',targetSchool));
   return onSnapshot(q,snap=>{setStudents(snap.docs.map(d=>({id:d.id,...d.data()})));setStudentsLoading(false);},e=>{setStudentError('Students data load failed: '+e.message);setStudentsLoading(false);});
- },[user,profile,school,permissionDoc]);
+ },[user,profile,school]);
 
  // Load the selected school's academic session and its configured classes/sections.
  // This keeps the Admission form connected to the same setup used by Classes & Sections.
@@ -383,7 +376,7 @@ export default function App(){
  const teacherUserPermission=teacherUserRecord?.permissions||{};
  const teacherRolePermission=permissionDoc?.roles?.teacher||permissionDoc?.rolePermissions?.teacher||permissionDoc?.roles?.Teacher||permissionDoc?.rolePermissions?.Teacher||{};
  const teacherClassOverride=teacherUserRecord?.classAccess;
- const teacherCanAction=(moduleName,action,className='')=>{if(!isTeacher)return true;const p=teacherPermissions;const key=`${moduleName}: ${action}`;const userEntry=teacherUserPermission?.[moduleName];const roleEntry=teacherRolePermission?.[moduleName];let allowed;if(userEntry&&Object.prototype.hasOwnProperty.call(userEntry,action))allowed=userEntry[action]===true;else if(roleEntry&&Object.prototype.hasOwnProperty.call(roleEntry,action))allowed=roleEntry[action]===true;else if(Object.prototype.hasOwnProperty.call(p,key))allowed=p[key]===true;else allowed=action==='View'?p[moduleName]===true:(moduleName==='Admission'&&(action==='Add'||action==='Edit')?p.Admission===true:false);const assigned=Array.isArray(profile?.classes)?profile.classes:[];const configured=Array.isArray(teacherClassOverride)?teacherClassOverride:(Array.isArray(p.classAccess)?p.classAccess:assigned);const classAccess=assigned.filter(c=>configured.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));return allowed&&(!className||classAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(className)));};
+ const teacherCanAction=(moduleName,action,className='')=>{if(!isTeacher)return true;const p=teacherPermissions;const key=`${moduleName}: ${action}`;const userEntry=teacherUserPermission?.[moduleName];const roleEntry=teacherRolePermission?.[moduleName];let allowed;if(userEntry&&Object.prototype.hasOwnProperty.call(userEntry,action))allowed=userEntry[action]===true;else if(roleEntry&&Object.prototype.hasOwnProperty.call(roleEntry,action))allowed=roleEntry[action]===true;else if(Object.prototype.hasOwnProperty.call(p,key))allowed=p[key]===true;else allowed=action==='View'?p[moduleName]===true:(moduleName==='Admission'&&(action==='Add'||action==='Edit')?p.Admission===true:false);const assigned=Array.isArray(profile?.classes)?profile.classes:[];const configured=Array.isArray(teacherClassOverride)?teacherClassOverride:(Array.isArray(p.classAccess)?p.classAccess:assigned);const classAccess=assigned.filter(c=>configured.includes(c));return allowed&&(!className||classAccess.includes(className));};
  const teacherAllowedClasses=(()=>{const assigned=Array.isArray(profile?.classes)?profile.classes:[];const configured=Array.isArray(teacherClassOverride)?teacherClassOverride:(Array.isArray(teacherPermissions.classAccess)?teacherPermissions.classAccess:assigned);return assigned.filter(c=>configured.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));})();
  const teacherFinancePermissions=(()=>{const out={...teacherPermissions,classAccess:teacherAllowedClasses};const actions=['View','Add','Edit','Delete','Approve','Publish','Copy','Print','PDF','Export','Page Setup'];['Fee Status','Fee Collection','Fee Structure','Fee Dues','Student Ledger','Fee Receipts','Discount & Scholarship','Expenses','Financial Reports'].forEach(moduleName=>{actions.forEach(action=>{out[`${moduleName}: ${action}`]=teacherCanAction(moduleName,action);});});return out;})();
  const isAppOwner=isSuper&&user?.uid===APP_OWNER_UID;
