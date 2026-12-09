@@ -50,7 +50,7 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
           const classes=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
           if(!classes.length) throw new Error('Aapki koi assigned class nahi mili. School Admin se class assignment check karayein.');
           const chunks=[]; for(let i=0;i<classes.length;i+=30) chunks.push(classes.slice(i,i+30));
-          const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',[...new Set(group.flatMap(classAliases))].slice(0,30))))));
+          const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',[...new Set(group.map(value=>String(value||'').trim()).filter(Boolean))].slice(0,30))))));
           docs=snaps.flatMap(snap=>snap.docs);
         } else {
           const snap=await getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId)));
@@ -121,7 +121,7 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
       if(isTeacher){
         const classes=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
         const chunks=[]; for(let i=0;i<classes.length;i+=30) chunks.push(classes.slice(i,i+30));
-        const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',[...new Set(group.flatMap(classAliases))].slice(0,30))))));
+        const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',[...new Set(group.map(value=>String(value||'').trim()).filter(Boolean))].slice(0,30))))));
         docs=snaps.flatMap(snap=>snap.docs);
       } else { const snap=await getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId))); docs=snap.docs; }
       setRecords(docs.map(d=>({id:d.id,...d.data()})));
