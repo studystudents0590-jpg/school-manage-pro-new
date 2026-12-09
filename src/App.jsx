@@ -234,7 +234,19 @@ export default function App(){
   setStudentsLoading(true);setStudentError('');
   if(isTeacher){
    const assignedClasses=Array.isArray(profile.classes)?profile.classes:[];
-   const allowedClasses=Array.isArray(teacherPermissions.classAccess)?assignedClasses.filter(c=>teacherPermissions.classAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(c))):assignedClasses;
+   // Use the saved individual classAccess from schoolPermissions (the same
+   // source used by the permission panel and Firestore rules). On a direct
+   // Teacher login, do not query every assigned class: Firestore rejects a
+   // query containing classes that this teacher was not granted.
+   const permissionUsers=permissionDoc?.users||permissionDoc?.individualUsers||{};
+   const directUserRecord=user?.uid?permissionUsers[user.uid]:null;
+   const linkedUserRecord=directUserRecord?.permissions?directUserRecord:Object.values(permissionUsers).find(record=>record&&record.permissions&&(
+    (profile?.teacherId&&record.teacherId===profile.teacherId)||
+    (user?.uid&&(record.authUid===user.uid||record.uid===user.uid))
+   ));
+   const savedClassAccess=Array.isArray(linkedUserRecord?.classAccess)?linkedUserRecord.classAccess:(Array.isArray(teacherPermissions.classAccess)?teacherPermissions.classAccess:assignedClasses);
+   const allowedClasses=assignedClasses.filter(c=>savedClassAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));
+   if(permissionDocLoading){setStudentsLoading(true);return;}
    if(!(teacherCanAction('Students','View')||teacherCanAction('Admission','View')||teacherCanAction('Attendance','View')||teacherCanAction('Fee Collection','View')||teacherCanAction('Fee Status','View')||teacherCanAction('Student Performance & Progress','View'))||!allowedClasses.length){setStudents([]);setStudentsLoading(false);return;}
    const studentClassValues=[...new Set(allowedClasses.flatMap(classAliases))];
    const q=query(collection(db,'students'),where('schoolId','==',targetSchool),where('className','in',studentClassValues.slice(0,30)));
