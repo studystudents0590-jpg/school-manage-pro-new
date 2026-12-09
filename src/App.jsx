@@ -188,6 +188,26 @@ export default function App(){
     if(linkedChildren.empty) throw new Error('No child is linked to this Parent Login. Contact your School Admin.');
     p={...p,schoolName:p.schoolName||verifiedSchoolData.name||'',email:current.email||p.email||''};
    }
+   // For a direct Teacher login, refresh the Firebase ID token and preload
+   // this school's saved permission configuration before mounting the
+   // dashboard/student listeners. This avoids the first dashboard render
+   // racing ahead of the teacher's permission context.
+   if(p.role==='teacher'){
+    authStage='Preparing Teacher permissions';
+    await withAuthTimeout(current.getIdToken(true),'Refreshing Teacher access token');
+    try{
+     const teacherPermissionSnap=await withAuthTimeout(
+      getDoc(doc(db,'schoolPermissions',p.schoolId)),
+      'Loading Teacher permissions'
+     );
+     setPermissionDoc(teacherPermissionSnap.exists()?teacherPermissionSnap.data():{});
+     setPermissionDocLoading(false);
+    }catch(permissionError){
+     console.warn('Teacher permission preload failed; live permission listener will retry:',permissionError);
+     setPermissionDoc(null);
+     setPermissionDocLoading(true);
+    }
+   }
    setUser(current);setProfile(p);if(p?.role==='parent')setActive('Parent Portal');setAuthError('');
   }catch(e){setUser(null);setProfile(null);const detail=e?.code==='permission-denied'?'Missing or insufficient permissions.':(e.message||'Account verification failed.');setAuthError((p?.role==='parent'?'Parent login failed while '+authStage+': ':'')+detail);setChecking(false);try{await withAuthTimeout(signOut(auth),'Signing out invalid session',8000);}catch(signOutError){console.warn('Sign-out after account verification error:',signOutError);}}
   finally{setChecking(false);}
