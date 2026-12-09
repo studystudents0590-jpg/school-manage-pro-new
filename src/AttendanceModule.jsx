@@ -122,20 +122,27 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
         markedByRole:profile?.role||'',updatedAt:committedAt,previousStatus:records.find(r=>r.studentId===s.id&&r.date===date)?.status||'Not Marked'
       }));
       setRecords(previous=>[...previous.filter(r=>!(r.date===date&&normalizeClassKey(r.className)===normalizeClassKey(className)&&savedRows.some(s=>s.studentId===r.studentId))),...savedRows]);
-      let docs=[];
-      if(isTeacher){
-        const classes=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
-        // Refresh with the same exact assigned-class constraints used by Rules.
-        const allowedClasses=[...new Set(classes.map(value=>String(value||'').trim()).filter(Boolean))];
-        const chunks=[]; for(let i=0;i<allowedClasses.length;i+=30) chunks.push(allowedClasses.slice(i,i+30));
-        const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',group)))));
-        docs=snaps.flatMap(snap=>snap.docs);
-      } else { const snap=await getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId))); docs=snap.docs; }
-      setRecords(docs.map(d=>({id:d.id,...d.data()})));
+      // The write has completed successfully at this point. A later refresh
+      // can still be denied by read permissions; do not report that as a save failure.
       setMessage('Attendance successfully saved. Present percentage update ho gaya.');
+      try {
+        let docs=[];
+        if(isTeacher){
+          const classes=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
+          // Refresh with the same exact assigned-class constraints used by Rules.
+          const allowedClasses=[...new Set(classes.map(value=>String(value||'').trim()).filter(Boolean))];
+          const chunks=[]; for(let i=0;i<allowedClasses.length;i+=30) chunks.push(allowedClasses.slice(i,i+30));
+          const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',group)))));
+          docs=snaps.flatMap(snap=>snap.docs);
+        } else { const snap=await getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId))); docs=snap.docs; }
+        setRecords(docs.map(d=>({id:d.id,...d.data()})));
+      } catch(refreshError) {
+        const detail=refreshError?.message||'Unknown error';
+        setError('Attendance save ho gayi, lekin refresh nahi ho saka: '+detail+' (Rules mein Attendance View permission check karein.)');
+      }
     }catch(e){
       const detail=e?.message||'Unknown error';
-      setError('Attendance save/refresh mein problem: '+detail);
+      setError('Attendance save nahi hui: '+detail);
     }
     finally{setSaving(false);}
   };
