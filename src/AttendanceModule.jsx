@@ -28,7 +28,7 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
 
   const availableClasses=useMemo(()=>{
     const fromStudents=students.map(s=>s.className).filter(Boolean);
-    const assigned=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
+    const assigned=isTeacher?(Array.isArray(assignedClasses)?assignedClasses:[]):(Array.isArray(profile?.classes)?profile.classes:[]);
     // Show assigned classes even while the student query is still loading or returns no rows.
     const values=isTeacher ? assigned : fromStudents;
     const canonical=[...new Set(values.map(normalizeClassKey))];
