@@ -254,11 +254,31 @@ export default function App(){
    const allowedClasses=assignedClasses.filter(c=>savedClassAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));
    if(permissionDocLoading){setStudentsLoading(true);return;}
    if(!(teacherCanAction('Students','View')||teacherCanAction('Admission','View')||teacherCanAction('Attendance','View')||teacherCanAction('Fee Collection','View')||teacherCanAction('Fee Status','View')||teacherCanAction('Student Performance & Progress','View'))||!allowedClasses.length){setStudents([]);setStudentsLoading(false);return;}
-   // Use exact assigned class names. Alias expansion can make Firestore
-   // reject the entire query because Security Rules are not query filters.
+   // Load each explicitly permitted class with its own exact-match query.
+   // This avoids a combined `in` query being rejected by Firestore Rules on
+   // a direct Teacher login when one class value cannot be proven by Rules.
+   // Results are merged for the Teacher Dashboard and shared student modules.
    const studentClassValues=[...new Set(allowedClasses.map(value=>String(value||'').trim()).filter(Boolean))];
-   const q=query(collection(db,'students'),where('schoolId','==',targetSchool),where('className','in',studentClassValues.slice(0,30)));
-   return onSnapshot(q,snap=>{setStudents(snap.docs.map(d=>({id:d.id,...d.data()})));setStudentsLoading(false);},e=>{setStudentError('Students data load failed: '+e.message);setStudentsLoading(false);});
+   if(!studentClassValues.length){setStudents([]);setStudentsLoading(false);return;}
+   const classResults=new Map();
+   const stops=studentClassValues.map(className=>{
+    const classQuery=query(
+     collection(db,'students'),
+     where('schoolId','==',targetSchool),
+     where('className','==',className)
+    );
+    return onSnapshot(classQuery,snap=>{
+     classResults.set(className,snap.docs.map(d=>({id:d.id,...d.data()})));
+     const merged=new Map();
+     classResults.forEach(records=>records.forEach(record=>merged.set(record.id,record)));
+     setStudents([...merged.values()]);
+     if(classResults.size===studentClassValues.length)setStudentsLoading(false);
+    },e=>{
+     setStudentError('Students data load failed for '+className+': '+e.message);
+     setStudentsLoading(false);
+    });
+   });
+   return()=>stops.forEach(stop=>stop());
   }
   const q=query(collection(db,'students'),where('schoolId','==',targetSchool));
   return onSnapshot(q,snap=>{setStudents(snap.docs.map(d=>({id:d.id,...d.data()})));setStudentsLoading(false);},e=>{setStudentError('Students data load failed: '+e.message);setStudentsLoading(false);});
