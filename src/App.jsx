@@ -238,6 +238,12 @@ export default function App(){
    // source used by the permission panel and Firestore rules). On a direct
    // Teacher login, do not query every assigned class: Firestore rejects a
    // query containing classes that this teacher was not granted.
+   // A direct Teacher login can render before the schoolPermissions snapshot
+   // has completed. Wait for the saved permissions document before querying students.
+   if(permissionDocLoading || permissionDoc===null){
+    setStudentsLoading(true);
+    return;
+   }
    const permissionUsers=permissionDoc?.users||permissionDoc?.individualUsers||{};
    const directUserRecord=user?.uid?permissionUsers[user.uid]:null;
    const linkedUserRecord=directUserRecord?.permissions?directUserRecord:Object.values(permissionUsers).find(record=>record&&record.permissions&&(
@@ -248,7 +254,9 @@ export default function App(){
    const allowedClasses=assignedClasses.filter(c=>savedClassAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));
    if(permissionDocLoading){setStudentsLoading(true);return;}
    if(!(teacherCanAction('Students','View')||teacherCanAction('Admission','View')||teacherCanAction('Attendance','View')||teacherCanAction('Fee Collection','View')||teacherCanAction('Fee Status','View')||teacherCanAction('Student Performance & Progress','View'))||!allowedClasses.length){setStudents([]);setStudentsLoading(false);return;}
-   const studentClassValues=[...new Set(allowedClasses.flatMap(classAliases))];
+   // Use exact assigned class names. Alias expansion can make Firestore
+   // reject the entire query because Security Rules are not query filters.
+   const studentClassValues=[...new Set(allowedClasses.map(value=>String(value||'').trim()).filter(Boolean))];
    const q=query(collection(db,'students'),where('schoolId','==',targetSchool),where('className','in',studentClassValues.slice(0,30)));
    return onSnapshot(q,snap=>{setStudents(snap.docs.map(d=>({id:d.id,...d.data()})));setStudentsLoading(false);},e=>{setStudentError('Students data load failed: '+e.message);setStudentsLoading(false);});
   }
