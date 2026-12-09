@@ -28,7 +28,7 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
 
   const availableClasses=useMemo(()=>{
     const fromStudents=students.map(s=>s.className).filter(Boolean);
-    const assigned=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
+    const assigned=Array.isArray(assignedClasses)?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
     // Show assigned classes even while the student query is still loading or returns no rows.
     const values=isTeacher ? assigned : fromStudents;
     const canonical=[...new Set(values.map(normalizeClassKey))];
@@ -47,7 +47,7 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
       try{
         let docs=[];
         if(isTeacher){
-          const classes=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
+          const classes=Array.isArray(assignedClasses)?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
           if(!classes.length) throw new Error('Aapki koi assigned class nahi mili. School Admin se class assignment check karayein.');
           // Firestore Rules are not filters. Query only the exact classes assigned
           // to this teacher; classAliases() adds unassigned legacy labels and makes
@@ -128,7 +128,7 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
       try {
         let docs=[];
         if(isTeacher){
-          const classes=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
+          const classes=Array.isArray(assignedClasses)?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
           // Refresh with the same exact assigned-class constraints used by Rules.
           const allowedClasses=[...new Set(classes.map(value=>String(value||'').trim()).filter(Boolean))];
           const chunks=[]; for(let i=0;i<allowedClasses.length;i+=30) chunks.push(allowedClasses.slice(i,i+30));
