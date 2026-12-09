@@ -50,7 +50,7 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
           const classes=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
           if(!classes.length) throw new Error('Aapki koi assigned class nahi mili. School Admin se class assignment check karayein.');
           const chunks=[]; for(let i=0;i<classes.length;i+=30) chunks.push(classes.slice(i,i+30));
-          const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',[...new Set(group.map(value=>String(value||'').trim()).filter(Boolean))].slice(0,30))))));
+          const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',[...new Set(group.flatMap(value=>classAliases(value)).map(value=>String(value||'').trim()).filter(Boolean))].slice(0,30))))));
           docs=snaps.flatMap(snap=>snap.docs);
         } else {
           const snap=await getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId)));
@@ -93,8 +93,9 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
     setSaving(true);setError('');setMessage('');
     try{
       const writes=classStudents.filter(s=>['Present','Absent','Leave'].includes(draft[s.id])).map(s=>{
-        const id=`${encodeURIComponent(schoolId)}_${date}_${encodeURIComponent(s.id)}`;
         const old=records.find(r=>r.studentId===s.id&&r.date===date);
+        // Update the real existing document ID; only new attendance gets a deterministic ID.
+        const id=old?.id||`${encodeURIComponent(schoolId)}_${date}_${encodeURIComponent(s.id)}`;
         const isExisting=!!old;
         if(isTeacher && isExisting && !canEditAttendance) throw new Error('Attendance Edit permission required to update an already saved record.');
         if(isTeacher && !isExisting && !canAddAttendance) throw new Error('Attendance Add permission required to save a new record.');
@@ -111,7 +112,7 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
       // Reflect committed values immediately; then refresh authoritative records.
       const committedAt=new Date();
       const savedRows=classStudents.filter(s=>['Present','Absent','Leave'].includes(draft[s.id])).map(s=>({
-        id:`${encodeURIComponent(schoolId)}_${date}_${encodeURIComponent(s.id)}`,
+        id:records.find(r=>r.studentId===s.id&&r.date===date)?.id||`${encodeURIComponent(schoolId)}_${date}_${encodeURIComponent(s.id)}`,
         schoolId,schoolName:schoolName||'',studentId:s.id,studentName:s.name||s.studentName||'',
         className,section:s.section||'',date,status:draft[s.id],markedBy:auth.currentUser?.uid||'',
         markedByRole:profile?.role||'',updatedAt:committedAt,previousStatus:records.find(r=>r.studentId===s.id&&r.date===date)?.status||'Not Marked'
@@ -121,7 +122,7 @@ export default function AttendanceModule({ schoolId, schoolName, profile, studen
       if(isTeacher){
         const classes=Array.isArray(assignedClasses)&&assignedClasses.length?assignedClasses:(Array.isArray(profile?.classes)?profile.classes:[]);
         const chunks=[]; for(let i=0;i<classes.length;i+=30) chunks.push(classes.slice(i,i+30));
-        const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',[...new Set(group.map(value=>String(value||'').trim()).filter(Boolean))].slice(0,30))))));
+        const snaps=await Promise.all(chunks.map(group=>getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId),where('className','in',[...new Set(group.flatMap(value=>classAliases(value)).map(value=>String(value||'').trim()).filter(Boolean))].slice(0,30))))));
         docs=snaps.flatMap(snap=>snap.docs);
       } else { const snap=await getDocs(query(collection(db,'attendanceRecords'),where('schoolId','==',schoolId))); docs=snap.docs; }
       setRecords(docs.map(d=>({id:d.id,...d.data()})));
