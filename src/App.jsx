@@ -299,20 +299,63 @@ export default function App(){
   }
   setAcademicSessions([]);setSchoolClassSetup([]);
   setAcademicSetupLoading(true);
+  // Teacher class-section reads must wait for the saved permission document
+  // and must query only explicitly assigned classes. Firestore Rules are not
+  // filters, so a schoolId-only query is rejected for a restricted teacher.
+  if(profile.role==='teacher'&&(permissionDocLoading||permissionDoc===null)){
+   setAcademicSetupLoading(true);
+   return;
+  }
   const sessionsQuery=query(collection(db,'academicSessions'),where('schoolId','==',targetSchool));
-  const classesQuery=query(collection(db,'schoolClasses'),where('schoolId','==',targetSchool));
   let sessionsReady=false,classesReady=false;
   const finishLoading=()=>{if(sessionsReady&&classesReady)setAcademicSetupLoading(false);};
   const unsubSessions=onSnapshot(sessionsQuery,snap=>{
    setAcademicSessions(snap.docs.map(d=>({id:d.id,...d.data()})));
    sessionsReady=true;finishLoading();
   },e=>{setStudentError('Academic sessions could not be loaded: '+friendly(e));sessionsReady=true;finishLoading();});
-  const unsubClasses=onSnapshot(classesQuery,snap=>{
-   setSchoolClassSetup(snap.docs.map(d=>({id:d.id,...d.data()})));
-   classesReady=true;finishLoading();
-  },e=>{setStudentError('Class sections could not be loaded: '+friendly(e));classesReady=true;finishLoading();});
-  return ()=>{unsubSessions();unsubClasses();};
- },[user,profile,school]);
+  let classStops=[];
+  if(profile.role==='teacher'){
+   const config=permissionDoc||{};
+   const users=config.users||config.individualUsers||{};
+   const userRecord=users[user?.uid]||Object.values(users).find(record=>record&&record.permissions&&(
+    (profile?.teacherId&&record.teacherId===profile.teacherId)||record.authUid===user?.uid||record.uid===user?.uid
+   ));
+   const savedAccess=Array.isArray(userRecord?.classAccess)?userRecord.classAccess:(Array.isArray(profile?.permissions?.classAccess)?profile.permissions.classAccess:(Array.isArray(profile?.classes)?profile.classes:[]));
+   const assigned=Array.isArray(profile?.classes)?profile.classes:[];
+   const allowed=assigned.filter(name=>savedAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(name)));
+   const roleModules=config.roles?.teacher||config.rolePermissions?.teacher||config.roles?.Teacher||config.rolePermissions?.Teacher||{};
+   const individualModules=userRecord?.permissions||{};
+   const hasClassRead=['Classes & Sections','Admission'].some(moduleName=>{
+    const userActions=individualModules[moduleName]||{};
+    const roleActions=roleModules[moduleName]||{};
+    return userActions.View===true||roleActions.View===true||
+      (moduleName==='Admission'&&(userActions.Add===true||roleActions.Add===true));
+   })||profile?.permissions?.['Classes & Sections: View']===true||profile?.permissions?.['Admission: View']===true||profile?.permissions?.['Admission: Add']===true;
+   if(hasClassRead&&allowed.length){
+    let received=0;const classMap=new Map();
+    allowed.forEach(className=>{
+     const classQuery=query(collection(db,'schoolClasses'),where('schoolId','==',targetSchool),where('className','==',className));
+     const stop=onSnapshot(classQuery,snap=>{
+      classMap.set(className,snap.docs.map(d=>({id:d.id,...d.data()})));
+      received++;setSchoolClassSetup([...new Map([...classMap.values()].flat().map(item=>[item.id,item])).values()]);
+      if(received>=allowed.length){classesReady=true;finishLoading();}
+     },e=>{
+      received++;setStudentError(previous=>previous||'Class sections could not be loaded: '+friendly(e));
+      if(received>=allowed.length){classesReady=true;finishLoading();}
+     });
+     classStops.push(stop);
+    });
+   }else{setSchoolClassSetup([]);classesReady=true;}
+  }else{
+   const classesQuery=query(collection(db,'schoolClasses'),where('schoolId','==',targetSchool));
+   const stop=onSnapshot(classesQuery,snap=>{
+    setSchoolClassSetup(snap.docs.map(d=>({id:d.id,...d.data()})));
+    classesReady=true;finishLoading();
+   },e=>{setStudentError('Class sections could not be loaded: '+friendly(e));classesReady=true;finishLoading();});
+   classStops.push(stop);
+  }
+  return ()=>{unsubSessions();classStops.forEach(stop=>stop());};
+ },[user,profile,school,permissionDoc,permissionDocLoading]);
 
  useEffect(()=>{
   if(!user||profile?.role!=='superadmin')return;
