@@ -466,9 +466,12 @@ export default function App(){
  // teacher record ID. This handles older duplicate user records safely.
  const findTeacherPermissionRecord=(records)=>{
   if(!records||typeof records!=='object')return null;
+  // Keep the UI resolver aligned with Firestore Rules and the student loader:
+  // a classAccess-only record is a valid saved teacher permission record too.
+  const hasUsableRecord=record=>!!record&&(!!record.permissions||Array.isArray(record.classAccess));
   const direct=user?.uid?records[user.uid]:null;
-  if(direct?.permissions)return direct;
-  const linked=Object.values(records).find(record=>record&&record.permissions&&(
+  if(hasUsableRecord(direct))return direct;
+  const linked=Object.values(records).find(record=>hasUsableRecord(record)&&(
    (profile?.teacherId&&record.teacherId===profile.teacherId)||
    (user?.uid&&(record.authUid===user.uid||record.uid===user.uid))
   ));
