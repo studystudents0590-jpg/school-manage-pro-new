@@ -269,11 +269,10 @@ export default function App(){
    // cannot prove every possible class value is allowed for this teacher.
    // Exact per-class equality keeps each query within the saved class grant and
    // avoids requiring a School Admin login to warm up permission/cache state.
-   // Query only the exact class value granted to this teacher. Expanding a
-   // grade such as 7 into aliases (7th, Class 7, etc.) creates extra listeners;
-   // Firestore may reject an alias even when the permitted class query succeeds,
-   // leaving a misleading red permission error while students are visible.
-   const studentClassValues=[...new Set(allowedClasses.map(value=>String(value??'').trim()).filter(Boolean))];
+   // Query legacy stored variants of each explicitly granted grade. The
+   // matching Firestore rule authorizes aliases only when both profile.classes
+   // and individual classAccess grant the same normalized grade.
+   const studentClassValues=[...new Set(allowedClasses.flatMap(value=>classAliases(value)))];
    if(!studentClassValues.length){setStudents([]);setStudentsLoading(false);return;}
    const snapshotsByClass=new Map();
    const receivedClasses=new Set();
