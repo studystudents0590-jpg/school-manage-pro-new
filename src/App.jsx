@@ -188,26 +188,6 @@ export default function App(){
     if(linkedChildren.empty) throw new Error('No child is linked to this Parent Login. Contact your School Admin.');
     p={...p,schoolName:p.schoolName||verifiedSchoolData.name||'',email:current.email||p.email||''};
    }
-   // For a direct Teacher login, refresh the Firebase ID token and preload
-   // this school's saved permission configuration before mounting the
-   // dashboard/student listeners. This avoids the first dashboard render
-   // racing ahead of the teacher's permission context.
-   if(p.role==='teacher'){
-    authStage='Preparing Teacher permissions';
-    await withAuthTimeout(current.getIdToken(true),'Refreshing Teacher access token');
-    try{
-     const teacherPermissionSnap=await withAuthTimeout(
-      getDoc(doc(db,'schoolPermissions',p.schoolId)),
-      'Loading Teacher permissions'
-     );
-     setPermissionDoc(teacherPermissionSnap.exists()?teacherPermissionSnap.data():{});
-     setPermissionDocLoading(false);
-    }catch(permissionError){
-     console.warn('Teacher permission preload failed; live permission listener will retry:',permissionError);
-     setPermissionDoc(null);
-     setPermissionDocLoading(true);
-    }
-   }
    setUser(current);setProfile(p);if(p?.role==='parent')setActive('Parent Portal');setAuthError('');
   }catch(e){setUser(null);setProfile(null);const detail=e?.code==='permission-denied'?'Missing or insufficient permissions.':(e.message||'Account verification failed.');setAuthError((p?.role==='parent'?'Parent login failed while '+authStage+': ':'')+detail);setChecking(false);try{await withAuthTimeout(signOut(auth),'Signing out invalid session',8000);}catch(signOutError){console.warn('Sign-out after account verification error:',signOutError);}}
   finally{setChecking(false);}
@@ -287,7 +267,10 @@ export default function App(){
      where('schoolId','==',targetSchool),
      where('className','==',className)
     );
-    return onSnapshot(classQuery,snap=>{
+    return onSnapshot(classQuery,{includeMetadataChanges:true},snap=>{
+     // Do not publish cached/possibly stale empty results as the live student
+     // list. Wait for Firestore's server-confirmed snapshot on direct login.
+     if(snap.metadata.fromCache)return;
      classResults.set(className,snap.docs.map(d=>({id:d.id,...d.data()})));
      const merged=new Map();
      classResults.forEach(records=>records.forEach(record=>merged.set(record.id,record)));
@@ -401,7 +384,14 @@ export default function App(){
   }
   setPermissionDocLoading(true);
   const ref=doc(db,'schoolPermissions',profile.schoolId);
-  const stop=onSnapshot(ref,snap=>{setPermissionDoc(snap.exists()?snap.data():{});setPermissionDocLoading(false);},err=>{
+  // Ignore an initial Firestore cache snapshot for access decisions. A stale
+  // cached permission document can otherwise make a direct Teacher login
+  // calculate zero permitted classes until another account refreshes the cache.
+  const stop=onSnapshot(ref,{includeMetadataChanges:true},snap=>{
+   if(snap.metadata.fromCache)return;
+   setPermissionDoc(snap.exists()?snap.data():{});
+   setPermissionDocLoading(false);
+  },err=>{
    console.warn('Permission settings could not be refreshed:',err);
    setPermissionDoc({__loadError:true});setPermissionDocLoading(false);
   });
