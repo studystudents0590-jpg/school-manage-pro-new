@@ -254,34 +254,36 @@ export default function App(){
    const allowedClasses=assignedClasses.filter(c=>savedClassAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));
    if(permissionDocLoading){setStudentsLoading(true);return;}
    if(!(teacherCanAction('Students','View')||teacherCanAction('Admission','View')||teacherCanAction('Attendance','View')||teacherCanAction('Fee Collection','View')||teacherCanAction('Fee Status','View')||teacherCanAction('Student Performance & Progress','View'))||!allowedClasses.length){setStudents([]);setStudentsLoading(false);return;}
-   // Load each explicitly permitted class with its own exact-match query.
-   // This avoids a combined `in` query being rejected by Firestore Rules on
-   // a direct Teacher login when one class value cannot be proven by Rules.
-   // Results are merged for the Teacher Dashboard and shared student modules.
+   // Query each explicitly permitted class separately. Firestore Security Rules
+   // are not filters: a single `in` query can be rejected when the rules engine
+   // cannot prove every possible class value is allowed for this teacher.
+   // Exact per-class equality keeps each query within the saved class grant and
+   // avoids requiring a School Admin login to warm up permission/cache state.
    const studentClassValues=[...new Set(allowedClasses.map(value=>String(value||'').trim()).filter(Boolean))];
    if(!studentClassValues.length){setStudents([]);setStudentsLoading(false);return;}
-   const classResults=new Map();
-   const stops=studentClassValues.map(className=>{
-    const classQuery=query(
-     collection(db,'students'),
-     where('schoolId','==',targetSchool),
-     where('className','==',className)
-    );
-    return onSnapshot(classQuery,{includeMetadataChanges:true},snap=>{
-     // Do not publish cached/possibly stale empty results as the live student
-     // list. Wait for Firestore's server-confirmed snapshot on direct login.
-     if(snap.metadata.fromCache)return;
-     classResults.set(className,snap.docs.map(d=>({id:d.id,...d.data()})));
-     const merged=new Map();
-     classResults.forEach(records=>records.forEach(record=>merged.set(record.id,record)));
-     setStudents([...merged.values()]);
-     if(classResults.size===studentClassValues.length)setStudentsLoading(false);
+   const snapshotsByClass=new Map();
+   const receivedClasses=new Set();
+   const unsubscribers=[];
+   const publishStudents=()=>{
+    const merged=new Map();
+    snapshotsByClass.forEach(snap=>snap.docs.forEach(d=>merged.set(d.id,{id:d.id,...d.data()})));
+    setStudents([...merged.values()]);
+    if(receivedClasses.size===studentClassValues.length)setStudentsLoading(false);
+   };
+   studentClassValues.forEach(className=>{
+    const classQuery=query(collection(db,'students'),where('schoolId','==',targetSchool),where('className','==',className));
+    const stop=onSnapshot(classQuery,snap=>{
+     snapshotsByClass.set(className,snap);
+     receivedClasses.add(className);
+     publishStudents();
     },e=>{
-     setStudentError('Students data load failed for '+className+': '+e.message);
-     setStudentsLoading(false);
+     receivedClasses.add(className);
+     setStudentError(previous=>previous||`Students data load failed for ${className}: ${e.message}`);
+     publishStudents();
     });
+    unsubscribers.push(stop);
    });
-   return()=>stops.forEach(stop=>stop());
+   return ()=>unsubscribers.forEach(stop=>stop());
   }
   const q=query(collection(db,'students'),where('schoolId','==',targetSchool));
   return onSnapshot(q,snap=>{setStudents(snap.docs.map(d=>({id:d.id,...d.data()})));setStudentsLoading(false);},e=>{setStudentError('Students data load failed: '+e.message);setStudentsLoading(false);});
@@ -384,14 +386,7 @@ export default function App(){
   }
   setPermissionDocLoading(true);
   const ref=doc(db,'schoolPermissions',profile.schoolId);
-  // Ignore an initial Firestore cache snapshot for access decisions. A stale
-  // cached permission document can otherwise make a direct Teacher login
-  // calculate zero permitted classes until another account refreshes the cache.
-  const stop=onSnapshot(ref,{includeMetadataChanges:true},snap=>{
-   if(snap.metadata.fromCache)return;
-   setPermissionDoc(snap.exists()?snap.data():{});
-   setPermissionDocLoading(false);
-  },err=>{
+  const stop=onSnapshot(ref,snap=>{setPermissionDoc(snap.exists()?snap.data():{});setPermissionDocLoading(false);},err=>{
    console.warn('Permission settings could not be refreshed:',err);
    setPermissionDoc({__loadError:true});setPermissionDocLoading(false);
   });
