@@ -252,8 +252,12 @@ export default function App(){
    }
    const permissionUsers=permissionDoc?.users||permissionDoc?.individualUsers||{};
    const directUserRecord=user?.uid?permissionUsers[user.uid]:null;
-   const linkedUserRecord=directUserRecord?.permissions?directUserRecord:Object.values(permissionUsers).find(record=>record&&record.permissions&&(
-    (profile?.teacherId&&record.teacherId===profile.teacherId)||
+   // Match the Firestore rule resolver: a UID record containing either
+   // permissions OR classAccess is authoritative; otherwise use the linked
+   // Teacher-ID/authUid record, including classAccess-only legacy records.
+   const hasTeacherPermissionRecord=record=>!!record&&(!!record.permissions||Array.isArray(record.classAccess));
+   const linkedUserRecord=hasTeacherPermissionRecord(directUserRecord)?directUserRecord:Object.values(permissionUsers).find(record=>hasTeacherPermissionRecord(record)&&(
+    (profile?.teacherId&&(record.teacherId===profile.teacherId))||
     (user?.uid&&(record.authUid===user.uid||record.uid===user.uid))
    ));
    const savedClassAccess=Array.isArray(linkedUserRecord?.classAccess)?linkedUserRecord.classAccess:(Array.isArray(teacherPermissions.classAccess)?teacherPermissions.classAccess:assignedClasses);
@@ -265,7 +269,10 @@ export default function App(){
    // cannot prove every possible class value is allowed for this teacher.
    // Exact per-class equality keeps each query within the saved class grant and
    // avoids requiring a School Admin login to warm up permission/cache state.
-   const studentClassValues=[...new Set(allowedClasses.map(value=>String(value||'').trim()).filter(Boolean))];
+   // Teacher profiles and the permission panel may store the same grade in
+   // different legacy forms (for example, 7 and 7th). Query both exact values
+   // so existing student records remain visible without widening school scope.
+   const studentClassValues=[...new Set(allowedClasses.flatMap(value=>classAliases(value).filter(alias=>!/^Class /i.test(alias))))];
    if(!studentClassValues.length){setStudents([]);setStudentsLoading(false);return;}
    const snapshotsByClass=new Map();
    const receivedClasses=new Set();
