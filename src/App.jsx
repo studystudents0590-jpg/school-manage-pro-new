@@ -244,6 +244,12 @@ export default function App(){
     setStudentsLoading(true);
     return;
    }
+   if(permissionDoc?.__loadError){
+    setStudents([]);
+    setStudentsLoading(false);
+    setStudentError('Teacher permissions could not be loaded. Check the schoolPermissions Firestore read rule for this teacher account, then sign in again.');
+    return;
+   }
    const permissionUsers=permissionDoc?.users||permissionDoc?.individualUsers||{};
    const directUserRecord=user?.uid?permissionUsers[user.uid]:null;
    const linkedUserRecord=directUserRecord?.permissions?directUserRecord:Object.values(permissionUsers).find(record=>record&&record.permissions&&(
