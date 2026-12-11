@@ -1,732 +1,118 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { initializeApp, deleteApp } from 'firebase/app';
-import { getAuth, createUserWithEmailAndPassword, createUserWithEmailAndPassword as createParentAuthUser, deleteUser as deleteParentAuthUser, signOut as signOutParentAuth } from 'firebase/auth';
-import {
-  onAuthStateChanged, signInWithEmailAndPassword, signOut,
-  sendPasswordResetEmail, sendEmailVerification
-} from 'firebase/auth';
-import {
-  addDoc, collection, doc, getDoc, getDocs, getCountFromServer, onSnapshot, setDoc,
-  query, updateDoc, where, serverTimestamp, writeBatch
-} from 'firebase/firestore';
-import { auth, db, firebaseAppInstance } from './firebase';
-import { getFunctions, httpsCallable } from 'firebase/functions';
-import FinanceModule from './FinanceModule.jsx';
-import TeachersModule from './TeachersModule.jsx';
-import ClassesSectionsModule from './ClassesSectionsModule.jsx';
-import SubjectsSyllabusModule from './SubjectsSyllabusModule.jsx';
-import TimetableModule from './TimetableModule.jsx';
-import AttendanceModule from './AttendanceModule.jsx';
-import TeacherAttendanceModule from './TeacherAttendanceModule.jsx';
-import ResultsReportCardsModule from './ResultsReportCardsModule.jsx';
-import ParentPortal from './ParentPortal.jsx';
-import RolePermissionsModule from './RolePermissionsModule.jsx';
-import HomeworkModule from './HomeworkModule.jsx';
-import StudentPerformanceModule from './StudentPerformanceModule.jsx';
-import { CLASS_LIST, getClassLabel, getClassOptionsWithLegacy, compareClasses, classAliases, normalizeClassKey } from './classSystem.js';
-import { canAccessModule } from './permissionAccess.js';
+import React, { useEffect, useMemo, useState } from 'react';
+import { collection, doc, getDoc, getDocs, query, setDoc, addDoc, serverTimestamp, where } from 'firebase/firestore';
+import { db } from './firebase';
+import { CLASS_OPTIONS, normalizeClassKey } from './classSystem';
 
-// Prevent startup from hanging while also clearing timeout handles as soon as
-// Firebase responds. This avoids leaving unnecessary timers after fast requests.
-const withAuthTimeout = (promise, step, ms = 15000) => new Promise((resolve, reject) => {
- const timer = setTimeout(() => reject(new Error(step + ' timed out. Check your internet connection and Firebase configuration.')), ms);
- Promise.resolve(promise).then(
-  value => { clearTimeout(timer); resolve(value); },
-  error => { clearTimeout(timer); reject(error); }
- );
-});
-
-const groups = [
- {title:'Super Admin',icon:'👑',items:[['Dashboard','📊'],['Schools Management','🏫'],['School Admins','👨‍💼'],['Subscription & Plans','💳'],['System Settings','⚙️']]},
- {title:'Academic Management',icon:'🎓',items:[['Students','👨‍🎓'],['Admission','📝'],['Teachers & Staff','👩‍🏫'],['Teacher Attendance','🗓️'],['Classes & Sections','🏷️'],['Subjects & Syllabus','📚'],['Timetable','🗓️'],['Attendance','✅'],['Examinations','📋'],['Results & Report Cards','🏆'],['Student Performance & Progress','📈'],['Homework','📖']]},
- {title:'Finance Management',icon:'💰',items:[['Fee Collection','💳'],['Fee Structure','🧮'],['Fee Dues','⏳'],['Student Ledger','📒'],['Fee Receipts','🧾'],['Discount & Scholarship','🎁'],['Expenses','💸'],['Financial Reports','📈']]},
- {title:'Communication',icon:'📢',items:[['Parent Portal','👨‍👩‍👧'],['Student Portal','🎒'],['Notices','📣'],['SMS & Notifications','✉️'],['Online Messages','💬'],['Homework Updates','📘']]},
- {title:'Other Services',icon:'🧰',items:[['Certificates','📜'],['ID Cards','🪪'],['Library','📚'],['Transport','🚌'],['Inventory','📦'],['Staff Payroll','💵'],['Backup & Security','🛡️'],['Reports & Analytics','📊']]}
+const ACTIONS = ['View','Add','Edit','Delete','Approve','Publish','Copy','Print','PDF','Export','Page Setup'];
+const MODULE_GROUPS = [
+ {group:'Dashboard & Administration',modules:['Dashboard','Schools Management','School Admins','Roles & Permissions','Subscription & Plans','System Settings','School Profile','Profile Update Requests']},
+ {group:'Academic Management',modules:['Students','Admission','Teachers & Staff','Teacher Attendance','Classes & Sections','Subjects & Syllabus','Timetable','Attendance','Examinations','Results & Report Cards','Student Performance & Progress','Homework']},
+ {group:'Finance Management',modules:['Fee Status','Fee Collection','Fee Structure','Fee Dues','Student Ledger','Fee Receipts','Discount & Scholarship','Expenses','Financial Reports']},
+ {group:'Communication',modules:['Parent Portal','Student Portal','Notices','SMS & Notifications','Online Messages','Homework Updates','Admit Cards']},
+ {group:'Other Services',modules:['Certificates','ID Cards','Library','Transport','Inventory','Staff Payroll','Backup & Security','Reports & Analytics']}
 ];
-const getPermissionUsers=config=>({...(config?.individualUsers&&typeof config.individualUsers==='object'?config.individualUsers:{}),...(config?.users&&typeof config.users==='object'?config.users:{})});
-const blankStudent={name:'',parentLoginPassword:'',admissionNo:'',penNumber:'',aadhaarLast4:'',admissionDate:'',fatherName:'',motherName:'',className:'',section:'',dob:'',gender:'',phone:'',whatsapp:'',address:'',email:'',academicYear:'2026-27',admissionType:'New Admission',admissionFee:'3000',renewalFee:'2000',admissionFeeStatus:'Pending',examFee:'0',examFeeStatus:'Pending',monthlySchoolFee:'',transportOpted:'No',vanRoute:'',vanStartDate:'',monthlyVanFee:'0',otherFeeName:'',otherFeeAmount:'0'};
-const inputStyle={width:'100%',padding:11,border:'1px solid #cbd5e1',borderRadius:8,boxSizing:'border-box',fontSize:14,background:'#fff'};
-const labelStyle={display:'block',fontWeight:600,fontSize:13,color:'#334155',marginBottom:6};
-const primary={background:'#2457d6',color:'#fff',border:0,borderRadius:8,padding:'10px 15px',fontWeight:700,cursor:'pointer'};
-const secondary={background:'#eef2ff',color:'#1e40af',border:0,borderRadius:8,padding:'10px 13px',fontWeight:600,cursor:'pointer'};
-const danger={background:'#fee2e2',color:'#b91c1c',border:0,borderRadius:8,padding:'9px 12px',fontWeight:600,cursor:'pointer'};
-const APP_OWNER_UID='axjtzbtoMzXJlqHUdUgZykDYgSw2';
-const migrateTeacherLoginCall=httpsCallable(getFunctions(), 'migrateTeacherLogin');
-const normalizeParentPhone=value=>{let digits=String(value||'').replace(/\D/g,'');if(digits.length===10)digits='91'+digits;return digits;};
-const parentAuthEmail=value=>`parent${normalizeParentPhone(value)}@parents.schoolmanagerpro.app`;
-const schoolAdminAuthEmail=value=>`admin${normalizeParentPhone(value)}@admins.schoolmanagerpro.app`;
-const teacherAuthEmail=value=>`teacher${normalizeParentPhone(value)}@teachers.schoolmanagerpro.app`;
-const isValidIndianMobile=value=>/^(91)?[6-9]\d{9}$/.test(normalizeParentPhone(value));
-const friendly=e=>e?.code==='auth/email-already-in-use'?'This email is already registered.':e?.code==='auth/weak-password'?'Password must contain at least 6 characters.':e?.code==='permission-denied'?'Permission denied. Please publish the supplied Firestore Rules.':e?.message||'Something went wrong.';
-
-export default function App(){
- const [user,setUser]=useState(null),[profile,setProfile]=useState(null),[checking,setChecking]=useState(true);
- const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[authError,setAuthError]=useState(''),[loginLoading,setLoginLoading]=useState(false),[showRegister,setShowRegister]=useState(false),[forgotMode,setForgotMode]=useState(false),[showTeacherRegister,setShowTeacherRegister]=useState(false);
- const [selectedLoginRole,setSelectedLoginRole]=useState('schooladmin');
- const selectedLoginRoleRef=useRef('schooladmin');
- const [reg,setReg]=useState({schoolName:'',schoolCode:'',address:'',adminName:'',email:'',phone:'',password:''});
- const [active,setActiveState]=useState('Dashboard'),[queryText,setQueryText]=useState(''),[school,setSchool]=useState('All Schools'),[mobileNavOpen,setMobileNavOpen]=useState(false);
- const navigationHistory=useRef([]);
- const setActive=(next)=>{
-  // Keep navigation-history mutations OUTSIDE React state updater callbacks.
-  // React StrictMode may invoke updater callbacks more than once in development.
-  const destination=typeof next==='function'?next(active):next;
-  if(!destination)return;
-
-  // Dashboard is a destination, not a page in the Back stack.
-  // Clear stale module entries whenever the user explicitly returns home.
-  if(destination==='Dashboard'){
-   navigationHistory.current=[];
-   if(active!=='Dashboard')setActiveState('Dashboard');
-   return;
-  }
-
-  if(destination===active)return;
-  navigationHistory.current.push(active);
-  setActiveState(destination);
- };
- const goBack=()=>{
-  // Restore the most recently visited module without adding another history entry.
-  let previous=navigationHistory.current.pop();
-  while(previous===active && navigationHistory.current.length){
-   previous=navigationHistory.current.pop();
-  }
-  setActiveState(previous || 'Dashboard');
- };
- const [schools,setSchools]=useState([{id:'legacy-ips',name:'Iqra Public School',code:'IPS001',city:'Gadayipur, Mauaima, Prayagraj',status:'Active',legacy:true},{id:'legacy-ips2',name:'ips2',code:'IPS002',city:'',status:'Active',legacy:true}]);
- const [students,setStudents]=useState([]),[studentsLoading,setStudentsLoading]=useState(false),[studentError,setStudentError]=useState('');
- const [academicSessions,setAcademicSessions]=useState([]),[schoolClassSetup,setSchoolClassSetup]=useState([]),[academicSetupLoading,setAcademicSetupLoading]=useState(false);
- const [schoolStudentCounts,setSchoolStudentCounts]=useState({}),[schoolCountsLoading,setSchoolCountsLoading]=useState(false);
- const [studentSearch,setStudentSearch]=useState(''),[studentClassFilter,setStudentClassFilter]=useState('All Classes');
- const [showStudentForm,setShowStudentForm]=useState(false),[studentForm,setStudentForm]=useState(blankStudent),[editingStudent,setEditingStudent]=useState(null),[viewStudent,setViewStudent]=useState(null),[savingStudent,setSavingStudent]=useState(false);
- const [parentPasswordVisible,setParentPasswordVisible]=useState(false);
- const [transferStudent,setTransferStudent]=useState(null),[transferForm,setTransferForm]=useState({leavingDate:new Date().toISOString().slice(0,10),reason:'',newSchoolName:'',newSchoolAddress:'',remarks:''}),[transferBusy,setTransferBusy]=useState(false),[studentStatusFilter,setStudentStatusFilter]=useState('Active');
- const [schoolForm,setSchoolForm]=useState({name:'',code:'',city:''}),[showAddSchool,setShowAddSchool]=useState(false);
- const registrationInProgress=useRef(false);
- const [schoolAction,setSchoolAction]=useState(null),[typedSchoolName,setTypedSchoolName]=useState(''),[schoolActionBusy,setSchoolActionBusy]=useState(false);
- const [profileEdit,setProfileEdit]=useState({name:'',city:'',phone:'',adminName:''});
- const [profileRequests,setProfileRequests]=useState([]),[myProfileRequests,setMyProfileRequests]=useState([]);
- const [permissionDoc,setPermissionDoc]=useState(null),[permissionDocLoading,setPermissionDocLoading]=useState(false);
- const [linkedChildrenCount,setLinkedChildrenCount]=useState(null);
- const [profileRequestBusy,setProfileRequestBusy]=useState(false);
-
- useEffect(()=>onAuthStateChanged(auth,async current=>{
-  if(registrationInProgress.current){setChecking(false);return;}
-  if(!current){setUser(null);setProfile(null);setChecking(false);return;}
-  let authStage='Loading account profile';
-  let p=null;
-  let verifiedSchoolData=null;
-  try{
-   let snap=await withAuthTimeout(getDoc(doc(db,'users',current.uid)),'Loading account profile');
-   p=snap.exists()?snap.data():null;
-   if(p?.role==='teacher'){
-    authStage='Verifying teacher record';
-    const teacherSnap=await withAuthTimeout(getDoc(doc(db,'teachers',p.teacherId)),'Verifying teacher record');
-    if(!teacherSnap.exists()) throw new Error('Teacher record not found. Contact your School Admin.');
-    let td=teacherSnap.data();
-    if(!td.teacherLoginEmail && current.emailVerified && (td.email||'').toLowerCase()===(current.email||'').toLowerCase() && td.teacherAuthUid===current.uid && isValidIndianMobile(td.phone)){
-     await withAuthTimeout(migrateTeacherLoginCall({}),'Migrating Teacher login to mobile number');
-     await withAuthTimeout(current.reload(),'Refreshing Teacher login');
-     await withAuthTimeout(current.getIdToken(true),'Refreshing Teacher security token');
-     const refreshedTeacher=await withAuthTimeout(getDoc(doc(db,'teachers',p.teacherId)),'Refreshing Teacher record');
-     if(refreshedTeacher.exists())td=refreshedTeacher.data();
-    }
-    const expectedTeacherLogin=(td.teacherLoginEmail||td.email||'').toLowerCase();
-    const teacherIdentityValid=td.teacherLoginEmail ? expectedTeacherLogin===(current.email||'').toLowerCase() : current.emailVerified && expectedTeacherLogin===(current.email||'').toLowerCase();
-    if(td.teacherAuthUid!==current.uid || td.status!=='Active' || !teacherIdentityValid) throw new Error('Teacher login is not active or no longer linked. Contact your School Admin.');
-    authStage='Verifying school access';
-    const schoolSnap=await withAuthTimeout(getDoc(doc(db,'schools',td.schoolId)),'Verifying teacher school');
-    if(!schoolSnap.exists()||schoolSnap.data().status!=='Active') throw new Error('Your school is not active. Contact your School Admin.');
-    verifiedSchoolData=schoolSnap.data();
-    p={...p,...td,role:'teacher',teacherId:p.teacherId,schoolId:td.schoolId,schoolName:td.schoolName||verifiedSchoolData.name||p.schoolName||'',displayName:td.name||p.displayName,email:current.email};
-   }
-   // Recover registrations where Auth and the school record were created but the user profile write was interrupted.
-   if(!p){
-    const owned=await withAuthTimeout(getDocs(query(collection(db,'schools'),where('ownerUid','==',current.uid))),'Recovering school account');
-    if(owned.size===1){
-     const schoolDoc=owned.docs[0], sd=schoolDoc.data();
-     p={role:'schooladmin',schoolId:schoolDoc.id,schoolName:sd.name||'',email:current.email||'',contactEmail:sd.contactEmail||'',phone:sd.adminPhone||sd.phone||'',displayName:sd.adminName||'',createdAt:serverTimestamp()};
-     await withAuthTimeout(setDoc(doc(db,'users',current.uid),p),'Saving recovered account profile');
-    }
-   }
-   if(!p){
-    if(!current.emailVerified) throw new Error('Please verify your email first. Open the verification link sent to your email, then log in again.');
-    const teacherSnap=await withAuthTimeout(getDocs(query(collection(db,'teachers'),where('email','==',(current.email||'').toLowerCase()),where('status','==','Active'))),'Finding teacher account');
-    if(teacherSnap.size!==1) throw new Error(teacherSnap.empty?'No active teacher record matches this verified email. Ask your School Admin to add your email in Teachers & Staff.':'More than one active teacher record uses this email. Ask your School Admin to correct duplicate records.');
-    const teacherDoc=teacherSnap.docs[0], td=teacherDoc.data();
-    if(td.teacherAuthUid && td.teacherAuthUid!==current.uid) throw new Error('This teacher record is already linked to another login. Contact your School Admin.');
-    // The teacher query is allowed only for an Active teacher record in an Active school.
-    if(!td.teacherAuthUid) await withAuthTimeout(updateDoc(doc(db,'teachers',teacherDoc.id),{teacherAuthUid:current.uid,loginLinkedAt:serverTimestamp()}),'Linking teacher account');
-    p={...td,role:'teacher',teacherId:teacherDoc.id,schoolId:td.schoolId,schoolName:td.schoolName||'',displayName:td.name||current.email,email:current.email};
-    await withAuthTimeout(setDoc(doc(db,'users',current.uid),{role:'teacher',teacherId:teacherDoc.id,schoolId:td.schoolId,schoolName:p.schoolName,displayName:p.displayName,email:current.email,createdAt:serverTimestamp()}),'Saving teacher profile');
-   }
-   if(!['superadmin','schooladmin','teacher','parent'].includes(p.role)) throw new Error('This account has no permitted role.');
-   // Block all normal school users when their school is not Active.
-   if(p.role!=='superadmin') {
-    authStage='Checking whether the school is active';
-    if(!p.schoolId) throw new Error('This account is not linked to a school. Contact the School Admin.');
-    if(!verifiedSchoolData){
-     const accessSchool=await withAuthTimeout(getDoc(doc(db,'schools',p.schoolId)),'Checking school access');
-     if(!accessSchool.exists()||accessSchool.data().status!=='Active') throw new Error('This school is currently blocked or inactive. Contact the App Owner.');
-     verifiedSchoolData=accessSchool.data();
-    } else if(verifiedSchoolData.status!=='Active') {
-     throw new Error('This school is currently blocked or inactive. Contact the App Owner.');
-    }
-    // School Admin keeps the registered Gmail login; never migrate it to mobile-based credentials.
-   }
-   const selectedRole=selectedLoginRoleRef.current;
-   const roleMatches=selectedRole==='appowner'?(p.role==='superadmin'&&current.uid===APP_OWNER_UID):p.role===selectedRole;
-   if(!roleMatches) throw new Error('This account is not registered as '+({appowner:'App Owner',schooladmin:'School Admin',teacher:'Teacher',parent:'Parent'}[selectedRole]||'the selected role')+'. Please choose the correct role above.');
-   if(p.role==='teacher' && (!p.teacherId||!p.schoolId)) throw new Error('Teacher account is not linked correctly. Contact your School Admin.');
-   if(p.role==='parent') {
-    authStage='Checking Parent school profile';
-    if(!p.schoolId) throw new Error('Parent account is not linked to a school. Contact your School Admin.');
-    // The common school-access check above already verified this school's status.
-    // Reuse that result instead of making a duplicate Firestore read.
-    if(!verifiedSchoolData||verifiedSchoolData.status!=='Active') throw new Error('Your school is not active. Contact your School Admin.');
-    authStage='Finding students linked to this Parent account';
-    const linkedChildren=await withAuthTimeout(getDocs(query(collection(db,'students'),where('schoolId','==',p.schoolId),where('parentUid','==',current.uid))),'Finding linked children');
-    if(linkedChildren.empty) throw new Error('No child is linked to this Parent Login. Contact your School Admin.');
-    p={...p,schoolName:p.schoolName||verifiedSchoolData.name||'',email:current.email||p.email||''};
-   }
-   setUser(current);setProfile(p);if(p?.role==='parent')setActive('Parent Portal');setAuthError('');
-  }catch(e){setUser(null);setProfile(null);const detail=e?.code==='permission-denied'?'Missing or insufficient permissions.':(e.message||'Account verification failed.');setAuthError((p?.role==='parent'?'Parent login failed while '+authStage+': ':'')+detail);setChecking(false);try{await withAuthTimeout(signOut(auth),'Signing out invalid session',8000);}catch(signOutError){console.warn('Sign-out after account verification error:',signOutError);}}
-  finally{setChecking(false);}
- }),[]);
-
+const MODULES = MODULE_GROUPS.flatMap(g=>g.modules.map(name=>({name,actions:ACTIONS})));
+const ROLES = ['schooladmin','teacher','parent','student'];
+const ROLE_LABELS = {schooladmin:'School Admin',teacher:'Teacher',parent:'Parent',student:'Student'};
+const blank = () => Object.fromEntries(MODULES.map(m=>[m.name,Object.fromEntries(m.actions.map(a=>[a,false]))]));
+const templates = role => {
+ const v=blank();
+ const defaults = role==='parent' ? ['Dashboard','Students','Attendance','Results & Report Cards','Homework','Timetable','Parent Portal','Notices','Admit Cards'] : role==='student' ? ['Dashboard','Attendance','Results & Report Cards','Homework','Timetable','Notices','Student Portal'] : role==='teacher' ? ['Dashboard','Students','Attendance','Results & Report Cards','Homework','Timetable','Teacher Attendance','Subjects & Syllabus','Student Performance & Progress','Admission'] : [];
+ defaults.forEach(n=>{if(v[n])v[n].View=true;});
+ if(role==='teacher') ['Attendance','Homework','Results & Report Cards','Teacher Attendance','Student Performance & Progress'].forEach(n=>{if(v[n]){v[n].Add=true;v[n].Edit=true;}});
+ return v;
+};
+const card={border:'1px solid #e2e8f0',borderRadius:12,padding:14,background:'#fff'};
+export default function RolePermissionsModule({schoolId,profile,user,onBack}){
+ const [data,setData]=useState({roles:{},users:{}}),[people,setPeople]=useState([]),[role,setRole]=useState('parent'),[selectedUserIds,setSelectedUserIds]=useState(()=>{try{return JSON.parse(localStorage.getItem(`smp-permission-users-${schoolId}`)||'[]')}catch{return []}}),[mode,setMode]=useState('role'),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[message,setMessage]=useState(''),[audit,setAudit]=useState([]),[search,setSearch]=useState('');
+ const selectedUser=selectedUserIds[0]||'';
+ useEffect(()=>{try{localStorage.setItem(`smp-permission-users-${schoolId}`,JSON.stringify(selectedUserIds));}catch{}},[schoolId,selectedUserIds]);
  useEffect(()=>{
-  if(!user||profile?.role!=='superadmin')return;
-  return onSnapshot(collection(db,'schools'),snap=>{
-   const cloud=snap.docs.map(d=>({id:d.id,...d.data()}));
-   setSchools(prev=>[...prev.filter(s=>s.legacy),...cloud]);
-  },e=>setAuthError('Schools load error: '+e.message));
- },[user,profile]);
-
- useEffect(()=>{
-  if(!user||profile?.role!=='schooladmin'||!profile?.schoolId)return;
-  return onSnapshot(doc(db,'schools',profile.schoolId),snap=>{
-   if(snap.exists()){const s={id:snap.id,...snap.data()};setSchools(prev=>[...prev.filter(x=>x.id!==s.id),s]);}
-  },e=>setAuthError('School status check failed: '+e.message));
- },[user,profile]);
-
- useEffect(()=>{
-  if(!user||!profile)return;
-  const requestsRef=collection(db,'schoolProfileUpdateRequests');
-  if(profile.role==='superadmin'){
-   const q=query(requestsRef,where('status','==','Pending'));
-   return onSnapshot(q,snap=>setProfileRequests(snap.docs.map(d=>({id:d.id,...d.data()}))),e=>setAuthError('Profile requests load error: '+e.message));
-  }
-  if(profile.role==='schooladmin'&&profile.schoolId){
-   const q=query(requestsRef,where('schoolId','==',profile.schoolId));
-   return onSnapshot(q,snap=>setMyProfileRequests(snap.docs.map(d=>({id:d.id,...d.data()}))),e=>setAuthError('Your profile requests load error: '+e.message));
-  }
- },[user,profile]);
-
- useEffect(()=>{
-  if(!user||!profile)return;
-  if(profile.role==='parent'){setStudents([]);setStudentsLoading(false);setStudentError('');return;}
-  // Never combine student records from different schools in the student workspace.
-  if(profile.role==='superadmin'&&school==='All Schools'){
-   setStudents([]);setStudentsLoading(false);setStudentError('');
-   return;
-  }
-  const targetSchool=profile.role==='superadmin'?school:profile.schoolId;
-  if(!targetSchool){setStudents([]);setStudentsLoading(false);return;}
-  // Start every account/school load from a clean state. Never let records
-  // cached by a previous School Admin session appear as Teacher results.
-  setStudents([]);setStudentsLoading(true);setStudentError('');
-  if(isTeacher){
-   const assignedClasses=Array.isArray(profile.classes)?profile.classes:[];
-   // Use the saved individual classAccess from schoolPermissions (the same
-   // source used by the permission panel and Firestore rules). On a direct
-   // Teacher login, do not query every assigned class: Firestore rejects a
-   // query containing classes that this teacher was not granted.
-   // A direct Teacher login can render before the schoolPermissions snapshot
-   // has completed. Wait for the saved permissions document before querying students.
-   if(permissionDocLoading || permissionDoc===null){
-    setStudentsLoading(true);
-    return;
-   }
-   if(permissionDoc?.__loadError){
-    setStudents([]);
-    setStudentsLoading(false);
-    setStudentError('Teacher permissions could not be loaded. Check the schoolPermissions Firestore read rule for this teacher account, then sign in again.');
-    return;
-   }
-   const currentPermissionUsers=permissionDoc?.users&&typeof permissionDoc.users==='object'?permissionDoc.users:{};
-   const legacyPermissionUsers=permissionDoc?.individualUsers&&typeof permissionDoc.individualUsers==='object'?permissionDoc.individualUsers:{};
-   const permissionUsers={...legacyPermissionUsers,...currentPermissionUsers};
-   const hasTeacherPermissionRecord=record=>!!record&&(!!record.permissions||Array.isArray(record.classAccess));
-   // Resolve across BOTH current and legacy maps. A non-empty `users` map may
-   // contain other people while this teacher's actual grant remains in
-   // `individualUsers`; never discard that valid legacy grant.
-   const directCandidates=[user?.uid?currentPermissionUsers[user.uid]:null,user?.uid?legacyPermissionUsers[user.uid]:null];
-   const directUserRecord=directCandidates.find(hasTeacherPermissionRecord)||null;
-   const linkedCandidates=[...Object.values(currentPermissionUsers),...Object.values(legacyPermissionUsers)];
-   const linkedUserRecord=directUserRecord||linkedCandidates.find(record=>hasTeacherPermissionRecord(record)&&(
-    (profile?.teacherId&&(record.teacherId===profile.teacherId))||
-    (user?.uid&&(record.authUid===user.uid||record.uid===user.uid))
-   ));
-   const savedClassAccess=Array.isArray(linkedUserRecord?.classAccess)?linkedUserRecord.classAccess:(Array.isArray(teacherPermissions.classAccess)?teacherPermissions.classAccess:[]);
-   const allowedClasses=assignedClasses.filter(c=>savedClassAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));
-   if(permissionDocLoading){setStudentsLoading(true);return;}
-   if(!(teacherCanAction('Students','View')||teacherCanAction('Admission','View')||teacherCanAction('Attendance','View')||teacherCanAction('Fee Collection','View')||teacherCanAction('Fee Status','View')||teacherCanAction('Student Performance & Progress','View'))||!allowedClasses.length){setStudents([]);setStudentsLoading(false);return;}
-   // Query each explicitly permitted class separately. Firestore Security Rules
-   // are not filters: a single `in` query can be rejected when the rules engine
-   // cannot prove every possible class value is allowed for this teacher.
-   // Exact per-class equality keeps each query within the saved class grant and
-   // avoids requiring a School Admin login to warm up permission/cache state.
-   // Query legacy stored variants of each explicitly granted grade. The
-   // matching Firestore rule authorizes aliases only when both profile.classes
-   // and individual classAccess grant the same normalized grade.
-   const studentClassValues=[...new Set(allowedClasses.flatMap(value=>classAliases(value)))];
-   if(!studentClassValues.length){setStudents([]);setStudentsLoading(false);return;}
-   const snapshotsByClass=new Map();
-   const receivedClasses=new Set();
-   const successfulClasses=new Set();
-   const failedClasses=new Map();
-   const unsubscribers=[];
-   const publishStudents=()=>{
-    const merged=new Map();
-    snapshotsByClass.forEach(snap=>snap.docs.forEach(d=>merged.set(d.id,{id:d.id,...d.data()})));
-    setStudents([...merged.values()]);
-    // A grade may be stored using more than one legacy label (for example
-    // "7" or "7th"). Firestore can reject an alias query even when another
-    // alias for the same permitted grade succeeds. Do not show a misleading
-    // red error for those partial alias failures if any permitted student
-    // query has succeeded and returned the records.
-    if(receivedClasses.size===studentClassValues.length){
-     setStudentsLoading(false);
-     if(successfulClasses.size>0)setStudentError('');
-     else{
-      const firstFailure=failedClasses.entries().next().value;
-      if(firstFailure)setStudentError(`Students data load failed for ${firstFailure[0]}: ${firstFailure[1]}`);
-     }
-    }
-   };
-   studentClassValues.forEach(className=>{
-    const classQuery=query(collection(db,'students'),where('schoolId','==',targetSchool),where('className','==',className));
-    const stop=onSnapshot(classQuery,snap=>{
-     snapshotsByClass.set(className,snap);
-     receivedClasses.add(className);
-     successfulClasses.add(className);
-     publishStudents();
-    },e=>{
-     receivedClasses.add(className);
-     failedClasses.set(className,e.message);
-     publishStudents();
-    });
-    unsubscribers.push(stop);
-   });
-   return ()=>unsubscribers.forEach(stop=>stop());
-  }
-  const q=query(collection(db,'students'),where('schoolId','==',targetSchool));
-  return onSnapshot(q,snap=>{setStudents(snap.docs.map(d=>({id:d.id,...d.data()})));setStudentsLoading(false);},e=>{setStudentError('Students data load failed: '+e.message);setStudentsLoading(false);});
- },[user,profile,school,permissionDoc,permissionDocLoading]);
-
- // Load the selected school's academic session and its configured classes/sections.
- // This keeps the Admission form connected to the same setup used by Classes & Sections.
- useEffect(()=>{
-  if(!user||!profile||profile.role==='parent'){setAcademicSessions([]);setSchoolClassSetup([]);setAcademicSetupLoading(false);return;}
-  const targetSchool=profile.role==='superadmin'?school:profile.schoolId;
-  if(!targetSchool||targetSchool==='All Schools'){
-   setAcademicSessions([]);setSchoolClassSetup([]);setAcademicSetupLoading(false);return;
-  }
-  setAcademicSessions([]);setSchoolClassSetup([]);
-  setAcademicSetupLoading(true);
-  // Teacher class-section reads must wait for the saved permission document
-  // and must query only explicitly assigned classes. Firestore Rules are not
-  // filters, so a schoolId-only query is rejected for a restricted teacher.
-  if(profile.role==='teacher'&&(permissionDocLoading||permissionDoc===null)){
-   setAcademicSetupLoading(true);
-   return;
-  }
-  const sessionsQuery=query(collection(db,'academicSessions'),where('schoolId','==',targetSchool));
-  let sessionsReady=false,classesReady=false;
-  const finishLoading=()=>{if(sessionsReady&&classesReady)setAcademicSetupLoading(false);};
-  const unsubSessions=onSnapshot(sessionsQuery,snap=>{
-   setAcademicSessions(snap.docs.map(d=>({id:d.id,...d.data()})));
-   sessionsReady=true;finishLoading();
-  },e=>{setStudentError('Academic sessions could not be loaded: '+friendly(e));sessionsReady=true;finishLoading();});
-  let classStops=[];
-  if(profile.role==='teacher'){
-   const config=permissionDoc||{};
-   const users=getPermissionUsers(config);
-   const userRecord=users[user?.uid]||Object.values(users).find(record=>record&&record.permissions&&(
-    (profile?.teacherId&&record.teacherId===profile.teacherId)||record.authUid===user?.uid||record.uid===user?.uid
-   ));
-   const savedAccess=Array.isArray(userRecord?.classAccess)?userRecord.classAccess:(Array.isArray(profile?.permissions?.classAccess)?profile.permissions.classAccess:(Array.isArray(profile?.classes)?profile.classes:[]));
-   const assigned=Array.isArray(profile?.classes)?profile.classes:[];
-   const allowed=assigned.filter(name=>savedAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(name)));
-   const roleModules=config.roles?.teacher||config.rolePermissions?.teacher||config.roles?.Teacher||config.rolePermissions?.Teacher||{};
-   const individualModules=userRecord?.permissions||{};
-   const hasClassRead=['Classes & Sections','Admission'].some(moduleName=>{
-    const userActions=individualModules[moduleName]||{};
-    const roleActions=roleModules[moduleName]||{};
-    return userActions.View===true||roleActions.View===true||
-      (moduleName==='Admission'&&(userActions.Add===true||roleActions.Add===true));
-   })||profile?.permissions?.['Classes & Sections: View']===true||profile?.permissions?.['Admission: View']===true||profile?.permissions?.['Admission: Add']===true;
-   if(hasClassRead&&allowed.length){
-    let received=0;const classMap=new Map();
-    allowed.forEach(className=>{
-     const classQuery=query(collection(db,'schoolClasses'),where('schoolId','==',targetSchool),where('className','==',className));
-     const stop=onSnapshot(classQuery,snap=>{
-      classMap.set(className,snap.docs.map(d=>({id:d.id,...d.data()})));
-      received++;setSchoolClassSetup([...new Map([...classMap.values()].flat().map(item=>[item.id,item])).values()]);
-      if(received>=allowed.length){classesReady=true;finishLoading();}
-     },e=>{
-      received++;setStudentError(previous=>previous||'Class sections could not be loaded: '+friendly(e));
-      if(received>=allowed.length){classesReady=true;finishLoading();}
-     });
-     classStops.push(stop);
-    });
-   }else{setSchoolClassSetup([]);classesReady=true;}
-  }else{
-   const classesQuery=query(collection(db,'schoolClasses'),where('schoolId','==',targetSchool));
-   const stop=onSnapshot(classesQuery,snap=>{
-    setSchoolClassSetup(snap.docs.map(d=>({id:d.id,...d.data()})));
-    classesReady=true;finishLoading();
-   },e=>{setStudentError('Class sections could not be loaded: '+friendly(e));classesReady=true;finishLoading();});
-   classStops.push(stop);
-  }
-  return ()=>{unsubSessions();classStops.forEach(stop=>stop());};
- },[user,profile,school,permissionDoc,permissionDocLoading]);
-
- useEffect(()=>{
-  if(!user||profile?.role!=='superadmin')return;
-  let cancelled=false;
-  const loadCounts=async()=>{
-   setSchoolCountsLoading(true);
+  let live=true;
+  setLoading(true);setMessage('');setData({roles:{},users:{}});setPeople([]);setAudit([]);
+  if(!schoolId){setLoading(false);setMessage('School ID is missing. Reopen this panel from your School Admin account.');return()=>{live=false;};}
+  (async()=>{
    try{
-    const online=schools.filter(s=>!s.legacy&&!['Archived','Deleted'].includes(s.status));
-    const pairs=await Promise.all(online.map(async s=>{
-     const snap=await getCountFromServer(query(collection(db,'students'),where('schoolId','==',s.id)));
-     return [s.id,snap.data().count];
-    }));
-    if(!cancelled)setSchoolStudentCounts(Object.fromEntries(pairs));
-   }catch(e){if(!cancelled)setAuthError('School-wise student counts could not be loaded: '+e.message);}
-   finally{if(!cancelled)setSchoolCountsLoading(false);}
-  };
-  loadCounts();
-  return ()=>{cancelled=true;};
- },[user,profile,schools]);
-
- const handleLogin=async e=>{e.preventDefault();setAuthError('');if(selectedLoginRole==='student'){setAuthError('Student Login is not enabled yet. Student account linking and Student Portal access must be configured first.');return;}setLoginLoading(true);try{let loginId='';if(selectedLoginRole==='appowner'||selectedLoginRole==='schooladmin'){loginId=email.trim().toLowerCase();if(!/^\S+@\S+\.\S+$/.test(loginId))throw new Error(selectedLoginRole==='schooladmin'?'Enter the registered School Admin Gmail ID.':'Enter the App Owner email address.');}else{if(!isValidIndianMobile(email))throw new Error('Enter a valid 10-digit registered mobile number.');loginId=selectedLoginRole==='parent'?parentAuthEmail(email):teacherAuthEmail(email);}await signInWithEmailAndPassword(auth,loginId,password);}catch(e){setAuthError(e?.code==='auth/invalid-credential'?(selectedLoginRole==='schooladmin'?'Gmail ID or password is incorrect.':'Mobile number or password is incorrect.') :friendly(e));}finally{setLoginLoading(false);}};
- const handleForgotPassword=async e=>{e.preventDefault();setAuthError('');if(!['appowner','schooladmin'].includes(selectedLoginRole)){setAuthError('Please contact your School Office / App Owner for password help.');return;}const resetEmail=email.trim().toLowerCase();if(!resetEmail||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resetEmail)){setAuthError('Please enter your registered Gmail ID.');return;}setLoginLoading(true);try{await sendPasswordResetEmail(auth,resetEmail);setAuthError('Password reset link sent to your registered email. Please check your inbox and spam folder.');}catch(e){setAuthError(e?.code==='auth/user-not-found'?'No account was found with this email address. Please check that it is the Gmail ID registered for this account.':e?.code==='auth/invalid-email'?'Please enter a valid Gmail ID.':friendly(e));}finally{setLoginLoading(false);}};
- const handleRegister=async e=>{
-  e.preventDefault();setAuthError('');setLoginLoading(true);registrationInProgress.current=true;
-  let created=null;
-  let createdSchoolId=null;
+    const permissionSnap=await getDoc(doc(db,'schoolPermissions',schoolId));
+    if(live&&permissionSnap.exists())setData({...{roles:{},users:{}},...permissionSnap.data()});
+   }catch(e){if(live)setMessage('Permission settings could not be read: '+(e.code||e.message||e));}
+   try{
+    const [u,t]=await Promise.all([
+     getDocs(query(collection(db,'users'),where('schoolId','==',schoolId))),
+     getDocs(query(collection(db,'teachers'),where('schoolId','==',schoolId)))
+    ]);
+    if(live){
+     const teacherRecords=new Map(t.docs.map(d=>[d.id,{id:d.id,...d.data()}]));
+     const teacherAuthById=new Map(t.docs.map(d=>[d.id,d.data().teacherAuthUid||'']));
+     const raw=u.docs.map(d=>{const userRecord={id:d.id,...d.data()};const teacherRecord=userRecord.role==='teacher'&&userRecord.teacherId?teacherRecords.get(userRecord.teacherId):null;return teacherRecord?{...userRecord,classes:Array.isArray(teacherRecord.classes)?teacherRecord.classes:(userRecord.classes||[]),assignedClasses:Array.isArray(teacherRecord.classes)?teacherRecord.classes:(userRecord.assignedClasses||[])}:userRecord;}).filter(x=>x.role!=='schooladmin');
+     const deduped=[];const seenTeachers=new Set();
+     for(const person of raw){if(person.role==='teacher'&&person.teacherId){if(seenTeachers.has(person.teacherId))continue;const authUid=teacherAuthById.get(person.teacherId);if(authUid&&raw.some(x=>x.id===authUid&&x.teacherId===person.teacherId)){if(person.id!==authUid)continue;}else if(raw.some(x=>x.id!==person.id&&x.teacherId===person.teacherId&&!!x.phone)&&!person.phone){continue;}seenTeachers.add(person.teacherId);}deduped.push(person);}
+     setPeople(deduped);setSelectedUserIds(prev=>prev.filter(id=>deduped.some(p=>p.id===id)));
+    }
+   }catch(e){if(live)setMessage(prev=>(prev?prev+' · ':'')+'User list could not be loaded: '+(e.code||e.message||e));}
+   try{
+    const a=await getDocs(query(collection(db,'permissionAudit'),where('schoolId','==',schoolId)));
+    if(live)setAudit(a.docs.map(d=>({id:d.id,...d.data()})).sort((x,y)=>(y.createdAt?.seconds||0)-(x.createdAt?.seconds||0)).slice(0,30));
+   }catch(e){if(live)setMessage(prev=>(prev?prev+' · ':'')+'Audit history unavailable: '+(e.code||e.message||e));}
+   if(live)setLoading(false);
+  })();
+  return()=>{live=false;};
+ },[schoolId]);
+ const current=mode==='role'?(data.roles?.[role]||templates(role)):(data.users?.[selectedUser]?.permissions||templates(people.find(p=>p.id===selectedUser)?.role||'parent'));
+ const filteredPeople=useMemo(()=>people.filter(p=>(p.displayName||p.name||p.email||p.phone||'').toLowerCase().includes(search.toLowerCase())),[people,search]);
+ const selectedPerson=people.find(p=>p.id===selectedUser);
+ const selectedPeople=people.filter(p=>selectedUserIds.includes(p.id));
+ const identityFor=(person)=>({role:person?.role||'parent',teacherId:person?.teacherId||'',authUid:person?.id||'',displayName:person?.displayName||person?.name||'',phone:person?.phone||''});
+ const updateSelectedUsers=(updater)=>setData(prev=>{const users={...prev.users};selectedPeople.forEach(person=>{users[person.id]=updater(users[person.id]||{},person);});return {...prev,users};});
+ const toggleSelectedUser=(id,checked)=>setSelectedUserIds(prev=>checked?[...new Set([...prev,id])]:prev.filter(x=>x!==id));
+ const setPermission=(module,action,value)=>{const next={...current,[module]:{...(current[module]||{}),[action]:value}};if(mode==='role')setData(prev=>({...prev,roles:{...prev.roles,[role]:next}}));else updateSelectedUsers((old,person)=>({...old,...identityFor(person),permissions:{...(old.permissions||templates(person.role)),[module]:{...((old.permissions||templates(person.role))[module]||{}),[action]:value}}}));};
+ const classAccessFor=(person)=>data.users?.[person.id]?.classAccess || [];
+ const setClassAccessFor=(person,value)=>setData(prev=>({...prev,users:{...prev.users,[person.id]:{...(prev.users?.[person.id]||{}),...identityFor(person),classAccess:value.filter(c=>(person.classes||person.assignedClasses||[]).some(a=>normalizeClassKey(a)===normalizeClassKey(c)))}}}));
+ const toggleClassFor=(person,className,checked)=>{const currentAccess=classAccessFor(person);setClassAccessFor(person,checked?[...new Set([...currentAccess.filter(c=>normalizeClassKey(c)!==normalizeClassKey(className)),className])]:currentAccess.filter(c=>normalizeClassKey(c)!==normalizeClassKey(className)));};
+ const setVerticalAction=(action,value)=>{const next={...current};MODULES.forEach(m=>{next[m.name]={...(next[m.name]||{}),[action]:value};});if(mode==='role')setData(v=>({...v,roles:{...v.roles,[role]:next}}));else updateSelectedUsers((old,person)=>{const permissions={...(old.permissions||templates(person.role))};MODULES.forEach(m=>{permissions[m.name]={...(permissions[m.name]||{}),[action]:value};});return {...old,...identityFor(person),permissions};});};
+ const applyTemplate=()=>{const t=templates(mode==='role'?role:(selectedPerson?.role||'parent'));if(mode==='role')setData(v=>({...v,roles:{...v.roles,[role]:t}}));else updateSelectedUsers((old,person)=>({...old,...identityFor(person),permissions:templates(person.role)}));};
+ const setAll=(value)=>{const next={};MODULES.forEach(m=>next[m.name]=Object.fromEntries(m.actions.map(a=>[a,value])));if(mode==='role')setData(v=>({...v,roles:{...v.roles,[role]:next}}));else updateSelectedUsers((old,person)=>({...old,...identityFor(person),permissions:next}));};
+ const save=async()=>{
+  if(profile?.role!=='schooladmin'){setMessage('Only the School Admin can change permissions for this school.');return;}
+  if(!schoolId){setMessage('Save failed: School ID is missing. Please reopen this page from your school account.');return;}
+  if(mode==='user'&&!selectedUser){setMessage('Please select a user before saving permissions.');return;}
+  setSaving(true);setMessage('Saving permissions…');
   try{
-   if(reg.password.length<6)throw new Error('Password must contain at least 6 characters.');
-   if(!isValidIndianMobile(reg.phone))throw new Error('Enter a valid 10-digit School Admin mobile number.');
-   const cleanEmail=reg.email.trim().toLowerCase();
-   if(!/^\S+@\S+\.\S+$/.test(cleanEmail))throw new Error('Enter a valid School Admin Gmail ID. This will be your login ID.');
-   const loginEmail=cleanEmail;
-   const cred=await createUserWithEmailAndPassword(auth,loginEmail,reg.password);created=cred.user;
-   const schoolRef=await addDoc(collection(db,'schools'),{name:reg.schoolName.trim(),code:reg.schoolCode.trim().toUpperCase(),city:reg.address.trim(),phone:normalizeParentPhone(reg.phone),adminPhone:normalizeParentPhone(reg.phone),contactEmail:cleanEmail,adminName:reg.adminName.trim(),ownerUid:cred.user.uid,status:'Pending',createdAt:serverTimestamp()});
-   createdSchoolId=schoolRef.id;
-   const profileData={role:'schooladmin',schoolId:schoolRef.id,schoolName:reg.schoolName.trim(),email:loginEmail,contactEmail:cleanEmail,phone:normalizeParentPhone(reg.phone),displayName:reg.adminName.trim(),createdAt:serverTimestamp()};
-   await setDoc(doc(db,'users',cred.user.uid),profileData);
-   await signOut(auth);
-   setEmail(reg.phone);setPassword('');setReg({schoolName:'',schoolCode:'',address:'',adminName:'',email:'',phone:'',password:''});
-   setShowRegister(false);
-   setAuthError('Registration submitted successfully. After App Owner approval, log in using your Gmail ID and password.');
+   const payload={...data,schoolId,updatedAt:serverTimestamp(),updatedBy:user?.uid||''};
+   await setDoc(doc(db,'schoolPermissions',schoolId),payload,{merge:true});
+   setMessage('Permissions saved successfully.');
+   try{
+    await addDoc(collection(db,'permissionAudit'),{schoolId,actorUid:user?.uid||'',actorName:profile?.displayName||profile?.name||'School Admin',target:mode==='role'?`Role: ${ROLE_LABELS[role]}`:`Users: ${selectedPeople.map(p=>p.displayName||p.name||p.phone||p.id).join(', ')}`,change:'Module actions and class access updated',createdAt:serverTimestamp()});
+   }catch(auditError){
+    console.warn('Permissions saved, but audit history could not be written:',auditError);
+    setMessage('Permissions saved successfully. Note: audit history could not be updated.');
+   }
   }catch(e){
-   let message=e?.code==='auth/email-already-in-use'?'This Gmail ID already has a School Admin Login. Use Login or contact the App Owner.':friendly(e);
-   if(created&&!createdSchoolId){
-    try{await deleteParentAuthUser(created);}catch(cleanupError){console.error('School Admin Auth cleanup failed:',cleanupError);message+=' The incomplete Firebase login could not be cleared; contact the App Owner before retrying.';}
-   }else if(created&&createdSchoolId){
-    message+=' The school registration record was created. Do not register again; after App Owner approval, sign in with the same mobile number and password so the account profile can be recovered.';
-   }
-   setAuthError(message);
-   if(created){try{await signOut(auth);}catch(_){}}
-  }finally{registrationInProgress.current=false;setChecking(false);setLoginLoading(false);}
+   console.error('Permission save failed:',e);
+   setMessage('Save failed: '+(e.code?e.code+' — ':'')+(e.message||String(e)));
+  }finally{setSaving(false);}
  };
- const handleTeacherRegister=async e=>{
-  e.preventDefault();setAuthError('');setLoginLoading(true);registrationInProgress.current=true;
-  let created=null;
-  try{
-   const cleanEmail=email.trim().toLowerCase();
-   if(!cleanEmail||password.length<6)throw new Error('Enter your teacher email and a password of at least 6 characters.');
-   const cred=await createUserWithEmailAndPassword(auth,cleanEmail,password);created=cred.user;
-   await sendEmailVerification(cred.user);
-   await signOut(auth);
-   setPassword('');setShowTeacherRegister(false);
-   setAuthError('Verification email sent. Verify your email, then log in here. Your School Admin must first add the same email to your teacher record.');
-  }catch(e){setAuthError(friendly(e));if(created){try{await signOut(auth);}catch(_){}}}
-  finally{registrationInProgress.current=false;setChecking(false);setLoginLoading(false);}
- };
- const logout=async()=>{await signOut(auth);setUser(null);setProfile(null);setStudents([]);setStudentsLoading(false);setStudentError('');setPermissionDoc(null);setPermissionDocLoading(false);setPassword('');setActive('Dashboard');};
- useEffect(()=>{
-  if(!user?.uid || !profile?.schoolId || !['teacher','parent','student'].includes(profile?.role)){
-   setPermissionDoc(null);setPermissionDocLoading(false);return;
-  }
-  setPermissionDocLoading(true);
-  const ref=doc(db,'schoolPermissions',profile.schoolId);
-  const stop=onSnapshot(ref,snap=>{setPermissionDoc(snap.exists()?snap.data():{});setPermissionDocLoading(false);},err=>{
-   console.warn('Permission settings could not be refreshed:',err);
-   setPermissionDoc({__loadError:true});setPermissionDocLoading(false);
-  });
-  return()=>stop();
- },[user?.uid,profile?.schoolId,profile?.role]);
- useEffect(()=>{
-  if(profile?.role!=='parent'||!user?.uid||!profile?.schoolId){setLinkedChildrenCount(null);return;}
-  const q=query(collection(db,'students'),where('schoolId','==',profile.schoolId),where('parentUid','==',user.uid));
-  const stop=onSnapshot(q,snap=>setLinkedChildrenCount(snap.size),err=>{
-   console.warn('Linked children count could not be loaded:',err);
-   setLinkedChildrenCount(null);
-  });
-  return()=>stop();
- },[profile?.role,profile?.schoolId,user?.uid]);
- const isSuper=profile?.role==='superadmin';
- const isTeacher=profile?.role==='teacher';
- const teacherPermissions=profile?.permissions||{};
- useEffect(()=>{if(profile?.role!=='teacher'||!profile?.teacherId||!user?.uid)return;const stop=onSnapshot(doc(db,'teachers',profile.teacherId),snap=>{if(!snap.exists())return;const td=snap.data();if(td.teacherAuthUid!==user.uid)return;setProfile(current=>current?.role==='teacher'?({...current,...td,role:'teacher',teacherId:profile.teacherId,schoolId:td.schoolId}):current);},err=>console.warn('Teacher permissions refresh failed:',err));return()=>stop();},[profile?.role,profile?.teacherId,user?.uid]);
- // Resolve individual teacher permissions by Auth UID first, then by the linked
- // teacher record ID. This handles older duplicate user records safely.
- const findTeacherPermissionRecord=(records)=>{
-  if(!records||typeof records!=='object')return null;
-  const hasUsableRecord=record=>!!record&&(!!record.permissions||Array.isArray(record.classAccess));
-  const current=permissionDoc?.users&&typeof permissionDoc.users==='object'?permissionDoc.users:{};
-  const legacy=permissionDoc?.individualUsers&&typeof permissionDoc.individualUsers==='object'?permissionDoc.individualUsers:{};
-  const direct=[user?.uid?current[user.uid]:null,user?.uid?legacy[user.uid]:null].find(hasUsableRecord);
-  if(direct)return direct;
-  return [...Object.values(current),...Object.values(legacy)].find(record=>hasUsableRecord(record)&&(
-   (profile?.teacherId&&record.teacherId===profile.teacherId)||
-   (user?.uid&&(record.authUid===user.uid||record.uid===user.uid))
-  ))||null;
- };
- const teacherUserRecord=findTeacherPermissionRecord(getPermissionUsers(permissionDoc));
- const teacherUserPermission=teacherUserRecord?.permissions||{};
- const teacherRolePermission=permissionDoc?.roles?.teacher||permissionDoc?.rolePermissions?.teacher||permissionDoc?.roles?.Teacher||permissionDoc?.rolePermissions?.Teacher||{};
- const teacherClassOverride=teacherUserRecord?.classAccess;
- const teacherCanAction=(moduleName,action,className='')=>{if(!isTeacher)return true;const p=teacherPermissions;const key=`${moduleName}: ${action}`;const userEntry=teacherUserPermission?.[moduleName];const roleEntry=teacherRolePermission?.[moduleName];let allowed;if(userEntry&&Object.prototype.hasOwnProperty.call(userEntry,action))allowed=userEntry[action]===true;else if(roleEntry&&Object.prototype.hasOwnProperty.call(roleEntry,action))allowed=roleEntry[action]===true;else if(Object.prototype.hasOwnProperty.call(p,key))allowed=p[key]===true;else allowed=action==='View'?p[moduleName]===true:(moduleName==='Admission'&&(action==='Add'||action==='Edit')?p.Admission===true:false);const assigned=Array.isArray(profile?.classes)?profile.classes:[];const configured=Array.isArray(teacherClassOverride)?teacherClassOverride:(Array.isArray(p.classAccess)?p.classAccess:assigned);const classAccess=assigned.filter(c=>configured.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));return allowed&&(!className||classAccess.includes(className));};
- const teacherAllowedClasses=(()=>{const assigned=Array.isArray(profile?.classes)?profile.classes:[];const configured=Array.isArray(teacherClassOverride)?teacherClassOverride:(Array.isArray(teacherPermissions.classAccess)?teacherPermissions.classAccess:assigned);return assigned.filter(c=>configured.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));})();
- const teacherFinancePermissions=(()=>{const out={...teacherPermissions,classAccess:teacherAllowedClasses};const actions=['View','Add','Edit','Delete','Approve','Publish','Copy','Print','PDF','Export','Page Setup'];['Fee Status','Fee Collection','Fee Structure','Fee Dues','Student Ledger','Fee Receipts','Discount & Scholarship','Expenses','Financial Reports'].forEach(moduleName=>{actions.forEach(action=>{out[`${moduleName}: ${action}`]=teacherCanAction(moduleName,action);});});return out;})();
- const isAppOwner=isSuper&&user?.uid===APP_OWNER_UID;
- const canViewModule=(moduleName)=>isTeacher?teacherCanAction(moduleName,'View'):canAccessModule({role:profile?.role,moduleName,permissionDoc,uid:user?.uid,legacyTeacherPermissions:teacherPermissions});
- const mySchool=schools.find(s=>s.id===profile?.schoolId);
- useEffect(()=>{
-  if(!permissionDocLoading && ['teacher','parent','student'].includes(profile?.role) && active!=='Dashboard' && !canViewModule(active)) setActive('Dashboard');
- },[permissionDocLoading,permissionDoc,profile?.role,active]);
- const isPending=profile?.role==='schooladmin'&&mySchool?.status!=='Active';
- const openSchoolProfile=()=>{setProfileEdit({name:mySchool?.name||profile?.schoolName||'',city:mySchool?.city||'',phone:mySchool?.phone||'',adminName:mySchool?.adminName||profile?.displayName||''});setActive('School Profile');};
- const submitProfileUpdate=async e=>{
-  e.preventDefault();if(!mySchool||!user)return;
-  if(myProfileRequests.some(r=>r.status==='Pending')){setAuthError('A profile update request is already pending.');return;}
-  const proposed={name:profileEdit.name.trim(),city:profileEdit.city.trim(),phone:profileEdit.phone.trim(),adminName:profileEdit.adminName.trim()};
-  if(!proposed.name||!proposed.city||!proposed.phone||!proposed.adminName){setAuthError('Please fill all profile fields.');return;}
-  setProfileRequestBusy(true);setAuthError('');
-  try{await addDoc(collection(db,'schoolProfileUpdateRequests'),{schoolId:mySchool.id,schoolName:mySchool.name||'',ownerUid:user.uid,requestedBy:user.uid,previous:{name:mySchool.name||'',city:mySchool.city||'',phone:mySchool.phone||'',adminName:mySchool.adminName||''},proposed,status:'Pending',createdAt:serverTimestamp()});setAuthError('Profile update request submitted. Please wait for Super Admin approval.');}
-  catch(err){setAuthError(friendly(err));}finally{setProfileRequestBusy(false);}
- };
- const decideProfileRequest=async(r,decision)=>{
-  setProfileRequestBusy(true);setAuthError('');
-  try{const batch=writeBatch(db);if(decision==='Approved'){batch.update(doc(db,'schools',r.schoolId),{...r.proposed,updatedAt:serverTimestamp()});batch.update(doc(db,'users',r.ownerUid),{schoolName:r.proposed.name,displayName:r.proposed.adminName,updatedAt:serverTimestamp()});}batch.update(doc(db,'schoolProfileUpdateRequests',r.id),{status:decision,reviewedAt:serverTimestamp(),reviewedBy:user.uid});await batch.commit();}
-  catch(err){setAuthError(friendly(err));}finally{setProfileRequestBusy(false);}
- };
- const isParent=profile?.role==='parent';
-  const visible=useMemo(()=>{const source=isParent?[{title:'Parent',icon:'👨‍👩‍👧',items:[['Dashboard','🏠'],['Parent Portal','👨‍👩‍👧'],['Homework','📖'],['Admit Cards','🎫']]}]:groups;return source.map(g=>({...g,items:g.items.filter(([n])=>(!isTeacher||teacherCanAction(n,'View'))&&n.toLowerCase().includes(queryText.toLowerCase())&&canViewModule(n))})).filter(g=>g.items.length);},[queryText,isTeacher,teacherPermissions,isParent,permissionDoc,permissionDocLoading,profile?.role,user?.uid]);
- const addSchool=async e=>{
-  e.preventDefault();
-  try{await addDoc(collection(db,'schools'),{name:schoolForm.name.trim(),code:schoolForm.code.trim().toUpperCase(),city:schoolForm.city.trim(),status:'Active',createdAt:serverTimestamp()});setSchoolForm({name:'',code:'',city:''});setShowAddSchool(false);}
-  catch(e){setAuthError(friendly(e));}
- };
- const openNewStudent=()=>{if(isTeacher&&!teacherAllowedClasses.length){setStudentError('School Admin ne aapko koi Class Access assign nahi kiya hai.');return;}if(isTeacher&&!teacherCanAction('Admission','Add')){setStudentError('School Admin ne aapko Admission Add permission nahi di hai.');return;}if(isSuper&&school==='All Schools'){setStudentError('Select one school before adding a student.');return;}setEditingStudent(null);setStudentForm({...blankStudent,admissionNo:'SMP-'+Date.now().toString().slice(-6)});setShowStudentForm(true);};
- const openEditStudent=s=>{if(isTeacher&&!teacherCanAction('Admission','Edit',s.className)){setStudentError('Aapko is class mein Admission Edit permission nahi di gayi hai.');return;}if(isSuper&&school!==s.schoolId){setStudentError('This student does not belong to the selected school.');return;}setEditingStudent(s.id);setStudentForm({...blankStudent,...s});setShowStudentForm(true);};
- const saveStudent=async e=>{
-  e.preventDefault();if(isTeacher&&!teacherCanAction('Admission',editingStudent?'Edit':'Add',studentForm.className)){setStudentError(`Aapko is class mein Admission ${editingStudent?'Edit':'Add'} permission nahi di gayi hai.`);return;}if(!studentForm.name.trim()||!studentForm.className){alert('Student name and class are required.');return;}
- const configuredClass=admissionClassRows.find(c=>c.className===studentForm.className);
- if(configuredClass&&Array.isArray(configuredClass.sections)&&configuredClass.sections.length>0&&!configuredClass.sections.includes(studentForm.section)){
-  alert('Please select a valid Section for the selected Class.');return;
- }
-
-  if(studentForm.parentLoginPassword&&normalizeParentPhone(studentForm.phone).length<12){setStudentError('Enter a valid Parent Mobile Number before creating or resetting Parent Login.');return;}
-  setSavingStudent(true);setStudentError('');
-  if(isSuper&&school==='All Schools'){setStudentError('Please select one school from the top menu before adding or editing a student.');setSavingStudent(false);return;}
-  const targetSchool=isSuper?school:profile.schoolId;
-  if(!targetSchool){setStudentError('A valid school must be selected before saving.');setSavingStudent(false);return;}
-  const schoolInfo=schools.find(s=>s.id===targetSchool);
-  const {parentLoginPassword,...studentFields}=studentForm;
-  const payload={...studentFields,name:studentForm.name.trim(),admissionNo:studentForm.admissionNo.trim(),penNumber:studentForm.penNumber.trim(),status:editingStudent?(students.find(x=>x.id===editingStudent)?.status||'Active'):'Active',admissionSnapshot:editingStudent?(students.find(x=>x.id===editingStudent)?.admissionSnapshot||(()=>{const original=students.find(x=>x.id===editingStudent)||{};return {name:original.name||'',admissionNo:original.admissionNo||'',admissionDate:original.admissionDate||'',fatherName:original.fatherName||'',motherName:original.motherName||'',className:original.className||'',section:original.section||'',academicYear:original.academicYear||original.feeConfig?.academicYear||''};})()):{name:studentForm.name.trim(),admissionNo:studentForm.admissionNo.trim(),admissionDate:studentForm.admissionDate||'',fatherName:studentForm.fatherName||'',motherName:studentForm.motherName||'',className:studentForm.className||'',section:studentForm.section||'',academicYear:studentForm.academicYear||'2026-27'},feeConfig:{academicYear:studentForm.academicYear||'2026-27',admissionType:studentForm.admissionType||'New Admission',admissionFee:Number(studentForm.admissionType==='Renewal'?studentForm.renewalFee:studentForm.admissionFee)||0,admissionFeeType:studentForm.admissionType==='Renewal'?'Renewal Fee':'Admission Fee',admissionFeeStatus:studentForm.admissionFeeStatus||'Pending',examFee:Number(studentForm.examFee)||0,examFeeStatus:studentForm.examFeeStatus||'Pending',monthlySchoolFee:Number(studentForm.monthlySchoolFee)||0,transportOpted:studentForm.transportOpted==='Yes',vanRoute:studentForm.vanRoute||'',vanStartDate:studentForm.transportOpted==='Yes'?(studentForm.vanStartDate||studentForm.admissionDate||''): '',monthlyVanFee:studentForm.transportOpted==='Yes'?Number(studentForm.monthlyVanFee)||0:0,otherFeeName:studentForm.otherFeeName||'',otherFeeAmount:Number(studentForm.otherFeeAmount)||0},schoolId:targetSchool,schoolName:schoolInfo?.name||profile.schoolName||'',schoolCode:schoolInfo?.code||'',updatedAt:serverTimestamp()};
-  let savedStudentId=editingStudent;
-  try{
-   if(editingStudent)await updateDoc(doc(db,'students',editingStudent),payload);
-   else {const createdStudent=await addDoc(collection(db,'students'),{...payload,createdAt:serverTimestamp()});savedStudentId=createdStudent.id;}
-   if(parentLoginPassword){
-    const existingStudent=editingStudent?students.find(x=>x.id===editingStudent):null;
-    const phone=normalizeParentPhone(studentForm.phone||existingStudent?.parentPhone);
-    if(phone.length<12)throw new Error('Enter a valid parent mobile number before creating or resetting Parent Login.');
-    if(existingStudent?.parentUid){
-     throw new Error('This student is already linked to a Parent Login. On the free Firebase plan, School Admin cannot reset an existing Firebase password securely. The Parent must use the existing password or change it through an authenticated recovery process.');
-    }
-    const parentEmail=`parent${phone}@parents.schoolmanagerpro.app`;
-    const secondaryApp=initializeApp(firebaseAppInstance.options,`parent-create-${Date.now()}`);
-    const secondaryAuth=getAuth(secondaryApp);
-    let parentCredential=null;
-    try{
-     parentCredential=await createParentAuthUser(secondaryAuth,parentEmail,parentLoginPassword);
-     const parentUid=parentCredential.user.uid;
-     await setDoc(doc(db,'users',parentUid),{
-      role:'parent',schoolId:targetSchool,schoolName:schoolInfo?.name||profile.schoolName||'',
-      phone,displayName:'Parent',email:parentEmail,createdAt:serverTimestamp(),updatedAt:serverTimestamp()
-     });
-     await updateDoc(doc(db,'students',savedStudentId),{
-      parentUid,parentPhone:phone,parentEmail,parentLoginStatus:'Active',parentLinkedAt:serverTimestamp()
-     });
-    }catch(parentCreateError){
-     if(parentCredential?.user){try{await deleteParentAuthUser(parentCredential.user);}catch(cleanupError){console.error('Parent Auth cleanup failed',cleanupError);}}
-     if(parentCreateError?.code==='auth/email-already-in-use'){
-      throw new Error('A Parent Login already exists for this mobile number. The free-plan setup cannot reset an existing account from the School Admin panel.');
-     }
-     throw parentCreateError;
-    }finally{
-     try{await signOutParentAuth(secondaryAuth);}catch(_){}
-     try{await deleteApp(secondaryApp);}catch(_){}
-    }
-   }
-   setShowStudentForm(false);setEditingStudent(null);setStudentForm(blankStudent);
-  }catch(e){
-   if(savedStudentId){setEditingStudent(savedStudentId);}
-   setStudentError('Student record was saved, but Parent Login could not be completed: '+friendly(e));
-  }finally{setSavingStudent(false);}
- };
- const removeStudent=async s=>{setStudentError('Permanent deletion is disabled to protect admission, attendance, fee and result history. Use Transfer Out / School Leaving instead.');};
- const openTransferStudent=s=>{setTransferStudent(s);setTransferForm({leavingDate:new Date().toISOString().slice(0,10),reason:'',newSchoolName:'',newSchoolAddress:'',remarks:''});};
- const confirmStudentTransfer=async e=>{e.preventDefault();if(!transferStudent||!transferForm.reason.trim()||!transferForm.leavingDate)return; if(isTeacher||isParent){setStudentError('Only the School Admin can transfer a student out.');return;} if(isSuper&&school!==transferStudent.schoolId){setStudentError('Select the student’s school before transferring.');return;} setTransferBusy(true);setStudentError('');try{const transferRef=doc(collection(db,'studentTransferRecords'));const studentRef=doc(db,'students',transferStudent.id);const transferData={schoolId:transferStudent.schoolId,studentId:transferStudent.id,studentName:transferStudent.name||'',admissionNo:transferStudent.admissionNo||'',className:transferStudent.className||'',section:transferStudent.section||'',leavingDate:transferForm.leavingDate,reason:transferForm.reason.trim(),newSchoolName:transferForm.newSchoolName.trim(),newSchoolAddress:transferForm.newSchoolAddress.trim(),remarks:transferForm.remarks.trim(),status:'Transferred',createdBy:user.uid,createdAt:serverTimestamp(),admissionSnapshot:transferStudent.admissionSnapshot||{name:transferStudent.name||'',admissionNo:transferStudent.admissionNo||'',admissionDate:transferStudent.admissionDate||'',className:transferStudent.className||'',section:transferStudent.section||'',academicYear:transferStudent.academicYear||''}};const batch=writeBatch(db);batch.set(transferRef,transferData);batch.update(studentRef,{status:'Transferred',transferStatus:'Transferred',leavingDate:transferForm.leavingDate,leavingReason:transferForm.reason.trim(),newSchoolName:transferForm.newSchoolName.trim(),newSchoolAddress:transferForm.newSchoolAddress.trim(),transferRecordId:transferRef.id,updatedAt:serverTimestamp()});await batch.commit();setTransferStudent(null);setStudentStatusFilter('Transferred');}catch(err){setStudentError('Transfer failed: '+friendly(err));}finally{setTransferBusy(false);}};
- const approveSchool=async s=>{try{await updateDoc(doc(db,'schools',s.id),{status:'Active',approvedAt:serverTimestamp(),updatedAt:serverTimestamp()});}catch(e){setAuthError(friendly(e));}};
- const holdSchool=async s=>{setSchoolAction({school:s,action:'hold'});setTypedSchoolName('');};
- const restoreSchool=async s=>{setSchoolAction({school:s,action:'restore'});setTypedSchoolName('');};
- const archiveSchool=async s=>{setSchoolAction({school:s,action:'archive'});setTypedSchoolName('');};
- const confirmSchoolAction=async e=>{
-  e.preventDefault();if(!schoolAction)return;
-  const {school:s,action}=schoolAction;
-  if(typedSchoolName.trim()!==s.name){alert('School name does not match. No changes made.');return;}
-  setSchoolActionBusy(true);
-  try{
-   if(s.legacy){
-    if(action==='hold'||action==='restore'||action==='archive'){
-     const ref=await addDoc(collection(db,'schools'),{name:s.name,code:s.code,city:s.city||'',status:action==='hold'?'On Hold':action==='archive'?'Archived':'Active',createdAt:serverTimestamp(),updatedAt:serverTimestamp(),migratedFromLegacy:true});
-     setSchools(prev=>prev.map(x=>x.id===s.id?{...x,convertedTo:ref.id}:x));
-    }
-   }else{
-    const status=action==='hold'?'On Hold':action==='archive'?'Archived':'Active';
-    await updateDoc(doc(db,'schools',s.id),{status,updatedAt:serverTimestamp(),...(action==='archive'?{archivedAt:serverTimestamp()}:{}),...(action==='restore'?{restoredAt:serverTimestamp()}:{})});
-   }
-   setSchoolAction(null);setTypedSchoolName('');
-  }catch(err){setAuthError(friendly(err));}
-  finally{setSchoolActionBusy(false);}
- };
- const shareStudent=(s,kind)=>{
-  const msg=`Student Details\nName: ${s.name||''}\nAdmission No: ${s.admissionNo||''}\nPEN Number: ${s.penNumber||'—'}\nFather: ${s.fatherName||''}\nClass: ${s.className||''} ${s.section||''}\nSchool: ${s.schoolName||''}\nPhone: ${s.phone||''}`;
-  const phone=(s.whatsapp||s.phone||'').replace(/\D/g,'');
-  if(kind==='whatsapp')window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`,'_blank','noopener,noreferrer');
-  else if(kind==='sms')window.location.href=`sms:${phone}?body=${encodeURIComponent(msg)}`;
-  else{const w=window.open('','_blank');if(!w){alert('Allow pop-ups, then try again.');return;}const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));w.document.write(`<html><head><title>Student Details</title><style>body{font-family:Arial;padding:28px}h2{color:#1d4ed8}p{border-bottom:1px solid #ddd;padding:8px 0}</style></head><body><h2>School Manager Pro</h2><h3>Student Details</h3>${[['Name',s.name],['Admission No',s.admissionNo],['PEN Number',s.penNumber],['Father Name',s.fatherName],['Mother Name',s.motherName],['Class',`${s.className||''} ${s.section||''}`],['DOB',s.dob],['Gender',s.gender],['Phone',s.phone],['Address',s.address],['School',s.schoolName]].map(([k,v])=>`<p><b>${k}:</b> ${esc(v||'—')}</p>`).join('')}<script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close();}
- };
- const studentText=s=>`Student Admission Form\nName: ${s.name||''}\nAdmission No: ${s.admissionNo||''}\nPEN: ${s.penNumber||'—'}\nFather: ${s.fatherName||'—'}\nMother: ${s.motherName||'—'}\nClass: ${s.className||''} ${s.section||''}\nDOB: ${s.dob||'—'}\nMobile: ${s.phone||'—'}\nAddress: ${s.address||'—'}\nAcademic Year: ${s.feeConfig?.academicYear||s.academicYear||'—'}\nAdmission Type: ${s.feeConfig?.admissionType||s.admissionType||'—'}\nAdmission/Renewal Fee: ₹${s.feeConfig?.admissionFee??s.admissionFee??0} (${s.feeConfig?.admissionFeeStatus||s.admissionFeeStatus||'Pending'})\nAnnual Exam Fee: ₹${s.feeConfig?.examFee??s.examFee??0} (${s.feeConfig?.examFeeStatus||s.examFeeStatus||'Pending'})\nMonthly School Fee: ₹${s.feeConfig?.monthlySchoolFee??s.monthlySchoolFee??0}\nTransport: ${s.feeConfig?.transportOpted?'Yes':'No'} ${s.feeConfig?.vanRoute||''}\nVan Start Date: ${s.feeConfig?.vanStartDate||'—'}\nMonthly Van Fee: ₹${s.feeConfig?.monthlyVanFee??0}\nOther Fee: ${s.feeConfig?.otherFeeName||'—'} ₹${s.feeConfig?.otherFeeAmount??0}\nSchool: ${s.schoolName||''}`;
- const studentActions=async(s,action)=>{const msg=studentText(s);if(action==='view'){setViewStudent(s);return;}if(action==='copy'){try{await navigator.clipboard.writeText(msg);alert('Student form copied.');}catch(_){alert('Copy is not supported on this device.');}return;}if(action==='share'){if(navigator.share){try{await navigator.share({title:'Student Admission Form',text:msg});}catch(_){}}else{try{await navigator.clipboard.writeText(msg);alert('Sharing unavailable. Details copied; paste in WhatsApp.');}catch(_){alert('Sharing is not supported.');}}return;}const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const rows=msg.split('\n').slice(1).map(line=>{const i=line.indexOf(':');return `<p><b>${esc(line.slice(0,i))}:</b> ${esc(line.slice(i+1).trim())}</p>`}).join('');const w=window.open('','_blank');if(!w){alert('Allow pop-ups to print or save as PDF.');return;}w.document.write(`<html><head><title>Student Admission Form</title><style>body{font-family:Arial;padding:28px}h2{color:#1d4ed8}p{border-bottom:1px solid #ddd;padding:7px 0}</style></head><body><h2>${esc(s.schoolName||'School Manager Pro')}</h2><h3>Student Admission Form</h3>${rows}<script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close();};
- const filteredStudents=students.filter(s=>(studentStatusFilter==='All'||(studentStatusFilter==='Active'?(s.status||'Active')==='Active':s.status===studentStatusFilter))&&`${s.name||''} ${s.admissionNo||''} ${s.penNumber||''} ${s.fatherName||''} ${s.phone||''} ${s.aadhaarLast4||''}`.toLowerCase().includes(studentSearch.toLowerCase())&&(studentClassFilter==='All Classes'||s.className===studentClassFilter));
- const activeAcademicSession=academicSessions.find(x=>x.status==='Active')||[...academicSessions].sort((a,b)=>String(b.startDate||'').localeCompare(String(a.startDate||'')))[0]||null;
- const admissionClassRows=schoolClassSetup.filter(c=>activeAcademicSession&&c.sessionId===activeAcademicSession.id&&(c.status||'Active')==='Active').sort(compareClasses);
- const admissionClassNames=getClassOptionsWithLegacy(isTeacher?[...teacherAllowedClasses,studentForm.className].filter(Boolean):[...CLASS_LIST,...admissionClassRows.map(c=>c.className),studentForm.className]).map(c=>c.value);
- const selectedAdmissionClass=admissionClassRows.find(c=>c.className===studentForm.className);
- const admissionSectionOptions=Array.isArray(selectedAdmissionClass?.sections)?selectedAdmissionClass.sections:[];
- const classes=getClassOptionsWithLegacy([...CLASS_LIST,...students.map(s=>s.className).filter(Boolean)]).map(c=>c.value);
- const activeStudents=students.filter(s=>(s.status||'Active')==='Active'&&!s.passedOut);
- if(checking)return <div className="auth-page"><div className="auth-card auth-checking"><h2>School Manager Pro</h2><p>Checking account...</p></div></div>;
- if(!user)return <div className="auth-page"><form className="auth-card" onSubmit={showTeacherRegister?handleTeacherRegister:showRegister?handleRegister:forgotMode?handleForgotPassword:handleLogin}>
-  <div className="auth-school-brand"><img src="/ips-school-logo.jpg" alt="Iqra Public School logo"/><div><h1>Iqra Public School</h1><p>ENGLISH MEDIUM</p><small>Gadayipur, Mauaima, Prayagraj</small></div></div>
-  <div className="auth-product-title"><h2>School Manager Pro</h2><p>{showTeacherRegister?'Teacher First-Time Registration':showRegister?'Register Your School':forgotMode?'Reset Your Password':'Complete School Management System'}</p></div>
-  {!showRegister&&!showTeacherRegister&&!forgotMode&&<>
-   <div className="auth-role-heading"><span></span><b>Login As</b><span></span></div>
-   <div className="auth-role-grid">
-    {[['appowner','👑','App Owner'],['schooladmin','🎓','School Admin'],['teacher','🧑‍🏫','Teacher'],['parent','👨‍👩‍👧','Parent']].map(([value,icon,label])=><button key={value} type="button" className={'auth-role-option '+(selectedLoginRole===value?'active':'')} onClick={()=>{selectedLoginRoleRef.current=value;setSelectedLoginRole(value);setAuthError('');}} aria-pressed={selectedLoginRole===value}><span>{icon}</span><b>{label}</b>{selectedLoginRole===value&&<i>✓</i>}</button>)}
+ if(profile?.role!=='schooladmin')return <section style={card}>Only the School Admin can manage permissions for this school.</section>;
+ if(loading)return <section style={card}>Loading permission settings…</section>;
+ return <section style={{display:'grid',gap:14}}>
+  <div style={{...card,display:'flex',justifyContent:'space-between',gap:12,alignItems:'center',flexWrap:'wrap'}}><div><h2 style={{margin:'0 0 5px'}}>🔐 Advanced Role & Permissions</h2><div style={{fontSize:13,color:'#64748b'}}>Manage access by role and by individual user. School data remains school-scoped.</div></div><button className="secondary" onClick={onBack}>← Back</button></div>
+  <div style={{...card,display:'flex',gap:8,flexWrap:'wrap'}}><button className={mode==='role'?'primary':'secondary'} onClick={()=>setMode('role')}>Role Permissions</button><button className={mode==='user'?'primary':'secondary'} onClick={()=>setMode('user')}>Individual Users</button>{mode==='role'&&<select value={role} onChange={e=>setRole(e.target.value)}>{ROLES.map(r=><option value={r} key={r}>{ROLE_LABELS[r]}</option>)}</select>}{mode==='user'&&<><input placeholder="Search user" value={search} onChange={e=>setSearch(e.target.value)} style={{padding:9,border:'1px solid #cbd5e1',borderRadius:8,flex:'1 1 150px'}}/><button className="secondary" onClick={()=>setSelectedUserIds(filteredPeople.map(p=>p.id))}>Select all shown</button><button className="secondary" onClick={()=>setSelectedUserIds([])}>Clear selection</button></>}</div>
+  {mode==='user'&&<div style={{...card,display:'grid',gap:8}}><b>Select one or more teachers/users ({selectedUserIds.length} selected)</b>{filteredPeople.map(p=><label key={p.id} style={{display:'flex',alignItems:'center',gap:9,padding:9,border:'1px solid #e2e8f0',borderRadius:9,background:selectedUserIds.includes(p.id)?'#eff6ff':'#fff'}}><input type="checkbox" checked={selectedUserIds.includes(p.id)} onChange={e=>toggleSelectedUser(p.id,e.target.checked)}/><span>{p.displayName||p.name||p.phone||p.id} · {ROLE_LABELS[p.role]||p.role}{p.phone?' · '+p.phone:''}{p.teacherId?' · ID '+p.teacherId:''}</span></label>)}{filteredPeople.length===0&&<small>No matching users found.</small>}</div>}
+  {mode==='user'&&!selectedUser?<div style={card}>Select one or more users below. The permission controls will apply to every selected user.</div>:<>
+   <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}><button className="secondary" onClick={applyTemplate}>Apply Default Template</button><button className="secondary" onClick={()=>setAll(true)}>Allow All</button><button className="secondary" onClick={()=>setAll(false)}>Clear All</button><button className="primary" disabled={saving||!schoolId||(mode==='user'&&!selectedUserIds.length)} onClick={save}>{saving?'Saving…':'Save Permissions'}</button></div>
+   {message&&<div role="status" aria-live="polite" style={{...card,marginTop:0,background:message.startsWith('Save failed')?'#fef2f2':message.startsWith('Saving')?'#eff6ff':'#f0fdf4',borderColor:message.startsWith('Save failed')?'#fecaca':message.startsWith('Saving')?'#bfdbfe':'#bbf7d0',color:message.startsWith('Save failed')?'#991b1b':message.startsWith('Saving')?'#1d4ed8':'#166534',fontWeight:600}}>{message}</div>}
+   {mode==='user'&&selectedPeople.filter(person=>person.role==='teacher').map(person=>{const assigned=person.classes||person.assignedClasses||[];const access=classAccessFor(person);const accessKeys=access.map(normalizeClassKey);const available=CLASS_OPTIONS.filter(c=>assigned.some(a=>normalizeClassKey(a)===normalizeClassKey(c.value)));return <div key={'class-access-'+person.id} style={{...card,display:'grid',gap:10}}><b>Class Access — {person.displayName||person.name||person.phone||'Teacher'}</b>{available.length===0?<small style={{color:'#b45309'}}>Is teacher ke Teachers & Staff record mein assigned classes nahi mili. Pehle teacher profile mein classes assign karein.</small>:<><div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button className="secondary" onClick={()=>setClassAccessFor(person,available.map(c=>c.value))}>Select All Assigned Classes</button><button className="secondary" onClick={()=>setClassAccessFor(person,[])}>Clear Classes</button></div><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(100px,1fr))',gap:8}}>{available.map(c=>{const checked=accessKeys.includes(normalizeClassKey(c.value));return <button key={c.value} type="button" aria-pressed={checked} onClick={()=>toggleClassFor(person,c.value,!checked)} style={{display:'flex',gap:8,alignItems:'center',justifyContent:'flex-start',padding:'11px 10px',border:checked?'1px solid #2563eb':'1px solid #cbd5e1',borderRadius:9,background:checked?'#dbeafe':'#fff',color:checked?'#1d4ed8':'#334155',fontWeight:600,cursor:'pointer',minHeight:44,textAlign:'left'}}><span aria-hidden="true" style={{width:18,height:18,flex:'0 0 18px',borderRadius:4,border:checked?'2px solid #2563eb':'2px solid #94a3b8',background:checked?'#2563eb':'#fff',color:'#fff',display:'grid',placeItems:'center',fontSize:13,lineHeight:1}}>{checked?'✓':''}</span>{c.label}</button>})}</div></>}<small style={{color:'#64748b'}}>Only officially assigned classes can be selected for this teacher.</small></div>;})}
+   <div style={{...card,display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}><b style={{marginRight:8}}>Vertical action control:</b>{ACTIONS.map(a=><button key={a} className="secondary" onClick={()=>setVerticalAction(a,true)}>Allow {a} in all modules</button>)}<button className="secondary" onClick={()=>ACTIONS.forEach(a=>setVerticalAction(a,false))}>Clear all actions</button></div>
+   {mode==='user'&&selectedUserIds.length>1&&<div style={{...card,background:'#eff6ff',borderColor:'#bfdbfe',color:'#1e40af'}}>You selected {selectedUserIds.length} users. The permission preview is based on the first selected user; any permission change and Save Permissions action will apply that change to every selected user individually.</div>}
+   <div style={{...card,display:'flex',gap:18,flexWrap:'wrap',alignItems:'center'}}>
+    <b>Permission Preview {mode==='user'&&selectedUserIds.length>1?`(applies to ${selectedUserIds.length} selected users)`:''}</b>
+    <span>Modules with View access: <b>{MODULES.filter(m=>current?.[m.name]?.View===true).length}</b></span>
+    <span>Enabled actions: <b>{MODULES.reduce((n,m)=>n+ACTIONS.filter(a=>current?.[m.name]?.[a]===true).length,0)}</b></span>
    </div>
-   <div className="auth-role-hint">Select your role and sign in using your registered credentials.</div>
+   {MODULE_GROUPS.map(group=><div key={group.group} style={{display:'grid',gap:10}}><h3 style={{margin:'8px 2px 0'}}>{group.group}</h3>{group.modules.map(name=>{const m=MODULES.find(x=>x.name===name);return <div key={m.name} style={{...card,overflowX:'auto'}}><div style={{fontWeight:800,marginBottom:10}}>{m.name}</div><div style={{display:'grid',gridTemplateColumns:`repeat(${m.actions.length},minmax(78px,1fr))`,gap:8,minWidth:`${m.actions.length*82}px`}}>{m.actions.map(a=><label key={a} style={{display:'flex',alignItems:'center',justifyContent:'center',gap:5,whiteSpace:'nowrap',background:current?.[m.name]?.[a]?'#ecfdf5':'#f8fafc',borderRadius:8,padding:'8px 5px',fontSize:12}}><input type="checkbox" checked={!!current?.[m.name]?.[a]} onChange={e=>setPermission(m.name,a,e.target.checked)}/>{a}</label>)}</div></div>})}</div>)}
   </>}
-  {showTeacherRegister?<><p className="auth-help">Use the same email address your School Admin entered in your teacher record. Verify your email before logging in.</p><label className="auth-label">Teacher Email Address</label><input className="auth-input" type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="Enter email added by School Admin"/><label className="auth-label">Create Password</label><input className="auth-input" type="password" minLength={6} required value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 6 characters"/></>:showRegister? <>
-   {Object.entries({schoolName:'School Name',schoolCode:'School Code',address:'School Address',adminName:'School Admin Name',phone:'School Admin Mobile Number',email:'School Admin Gmail ID (Login Email)',password:'Create Password'}).map(([k,l])=><label key={k} className="auth-label">{l}<input required className="auth-input" type={k==='email'?'email':k==='password'?'password':'text'} inputMode={k==='phone'?'numeric':k==='email'?'email':undefined} autoCapitalize={k==='email'?'none':undefined} value={reg[k]} onChange={e=>setReg({...reg,[k]:e.target.value})} minLength={k==='password'?6:undefined} placeholder={k==='phone'?'Enter 10-digit mobile number':k==='email'?'Enter Gmail ID for School Admin login':' '}/></label>)}
-   <p className="auth-help">Registration will be sent to Super Admin for approval.</p>
-  </>:<>
-   <label className="auth-label">{selectedLoginRole==='appowner'?'App Owner Email Address':selectedLoginRole==='schooladmin'?'Registered School Admin Gmail ID':selectedLoginRole==='parent'?'Registered Parent Mobile Number':'Registered Teacher Mobile Number'}</label><input className="auth-input" type={selectedLoginRole==='appowner'||selectedLoginRole==='schooladmin'?'email':'tel'} inputMode={selectedLoginRole==='appowner'||selectedLoginRole==='schooladmin'?'email':'numeric'} autoCapitalize={selectedLoginRole==='schooladmin'||selectedLoginRole==='appowner'?'none':undefined} autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)} placeholder={selectedLoginRole==='appowner'?'Enter App Owner email':selectedLoginRole==='schooladmin'?'Enter registered School Admin Gmail ID':'Enter registered 10-digit mobile number'}/>
-   {!forgotMode&&<><label className="auth-label">Password</label><input className="auth-input" type="password" required value={password} onChange={e=>setPassword(e.target.value)} placeholder="Enter password"/><div className="auth-login-options"><span>Use your registered account</span>{selectedLoginRole==='appowner'||selectedLoginRole==='schooladmin'?<button type="button" onClick={()=>{setForgotMode(true);setAuthError('');}}>Forgot Password?</button>:<span>Forgot password? Contact your School Office / App Owner.</span>}</div></>}
-   {forgotMode&&<p className="auth-help">We will send a secure password reset link to the registered {selectedLoginRole==='schooladmin'?'School Admin':'App Owner'} Gmail ID above. Open that email to create a new password.</p>}
-  </>}
-  {authError&&<p className="auth-error">{authError}</p>}
-  <button type="submit" disabled={loginLoading} className="auth-submit">{loginLoading?'Please wait...':showTeacherRegister?'Send Verification Email':showRegister?'Submit Registration':forgotMode?'Send Reset Link':'↪  Login'}</button>
-  {forgotMode&&<button type="button" className="auth-text-link auth-back-link" onClick={()=>{setForgotMode(false);setAuthError('');}}>Back to Login</button>}
-  {!forgotMode&&!showTeacherRegister&&!showRegister&&<div className="auth-register-row"><span>New User?</span><button type="button" onClick={()=>{setShowRegister(true);setAuthError('');}}>Register Your School</button></div>}
-  {!showRegister&&!forgotMode&&<div className="auth-secondary-links">{showRegister&&<button type="button" onClick={()=>{setShowRegister(false);setAuthError('');}}>Already registered? Login</button>}</div>}
-  {showRegister&&<div className="auth-secondary-links"><button type="button" onClick={()=>{setShowRegister(false);setAuthError('');}}>Already registered? Login</button></div>}
-  <p className="auth-security-note">Secure sign-in • Firebase Authentication</p>
- </form></div>;
- if(isPending&&!isTeacher)return <div style={styles.center}><div style={styles.loginCard}><h2>⏳ Registration Pending</h2><p>Your school registration has been received. Super Admin approval is required before you can use the dashboard.</p><p><b>{profile?.schoolName||mySchool?.name}</b></p><button style={styles.loginButton} onClick={logout}>Logout</button></div></div>;
-
- return <div className="shell">
-  <aside className={`sidebar ${mobileNavOpen ? "mobile-open" : ""}`}><div className="brand"><span>🏫</span><div>School Manager Pro<small>NEW • MULTI-SCHOOL</small></div></div>
-   <div className="side-caption">MAIN WORKSPACE</div><button className={'nav '+(active==='Dashboard'?'selected':'')} onClick={()=>{setActive('Dashboard');setMobileNavOpen(false);}}>📊 Dashboard</button>
-    {!isSuper&&!isTeacher&&<button className={'nav '+(active==='School Profile'?'selected':'')} onClick={()=>{openSchoolProfile();setMobileNavOpen(false);}}>🏫 School Profile</button>}
-    {isSuper&&<button className={'nav '+(active==='Profile Update Requests'?'selected':'')} onClick={()=>{setActive('Profile Update Requests');setMobileNavOpen(false);}}>📝 Profile Update Requests {profileRequests.length?`(${profileRequests.length})`:''}</button>}
-    {profile?.role==='schooladmin'&&<button className={'nav '+(active==='Roles & Permissions'?'selected':'')} onClick={()=>{setActive('Roles & Permissions');setMobileNavOpen(false);}}>🔐 Roles & Permissions</button>}
-   {groups.filter(g=>isParent?g.title==='Parent':(isSuper||g.title!=='Super Admin')).map(g=><div className="side-group" key={g.title}><div className="side-caption">{g.icon} {g.title}</div>{g.items.filter(([n])=>(isSuper?true:isTeacher?teacherCanAction(n,'View'):!['Schools Management','School Admins','Roles & Permissions','Subscription & Plans','System Settings'].includes(n)) && canViewModule(n)).map(([n,ic])=><button key={n} className={'nav '+(active===(n==='Admission'?'Students':n)?'selected':'')} onClick={()=>{if(n==='Admission'){setStudentError('');setActive('Students');if(!isTeacher||teacherCanAction('Admission','Add'))openNewStudent();}else{setActive(n);}setMobileNavOpen(false);}}>{ic} {n}</button>)}</div>)}
-  </aside>
-  <main className="main"><header className="top"><button className="mobile-menu-toggle" type="button" onClick={()=>setMobileNavOpen(v=>!v)} aria-label="Toggle navigation">☰</button><div><b>{active}</b><small>{isSuper?'Super Admin':isTeacher?`${profile?.displayName||'Teacher'} · ${profile?.schoolName||''}`:mySchool?.name||profile?.schoolName||'School Admin'} · School Manager Pro</small></div><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>{active!=='Dashboard'&&<><button className="secondary" type="button" onClick={goBack}>← Back</button><button className="secondary" type="button" onClick={()=>setActive('Dashboard')}>⌂ Dashboard</button></>}{isSuper&&<select value={school} onChange={e=>setSchool(e.target.value)}><option>All Schools</option>{schools.filter(s=>!s.legacy&&!['On Hold','Archived','Deleted'].includes(s.status)).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select>}<button className="secondary" onClick={logout}>Logout</button></div></header>
-   <div className="content">
-    {active==='Dashboard'?<>
-      <section className="dash-welcome">
-       <div className="dash-welcome-copy">
-        <span className="eyebrow">{isSuper?'SUPER ADMIN WORKSPACE':isTeacher?'TEACHER WORKSPACE':isParent?'PARENT WORKSPACE':'SCHOOL ADMIN WORKSPACE'}</span>
-        <h1>{isParent?'Welcome to your Parent Portal':isTeacher?`Welcome, ${profile?.displayName||'Teacher'}`:'Welcome to School Manager Pro'}</h1>
-        <p>{isSuper?'Manage registered schools, users and platform activity from one place.':isTeacher?'Your classes, assigned subjects and daily teaching tools are ready here.':isParent?'Stay connected with your child’s attendance, homework and progress.':'Manage your school’s academics, students, staff and daily operations.'}</p>
-        <div className="dash-tags"><span>📅 {academicSessions.find(s=>s.isActive||s.active)?.name||'Academic Session'}</span>{isSuper&&<span>🏫 Multi-School</span>}{!isSuper&&mySchool?.name&&<span>🏫 {mySchool.name}</span>}</div>
-        {isSuper&&<button className="dash-cta" onClick={()=>setActive('Schools Management')}>View School Registrations <span>→</span></button>}
-       </div><div className="dash-welcome-art">🏫</div>
-      </section>
-      <div className="dash-kpis">
-       <div className="dash-kpi"><span className="kpi-icon blue">🏫</span><div><small>{isSuper?'Total Schools':isParent?'Linked Children':'Your School'}</small><strong>{isSuper?schools.filter(s=>!s.legacy&&!['Archived','Deleted'].includes(s.status)).length: isParent?(linkedChildrenCount===null?'—':linkedChildrenCount):profile?.schoolName||mySchool?.name||'Active'}</strong></div></div>
-       <div className="dash-kpi"><span className="kpi-icon green">👨‍🎓</span><div><small>{isSuper?'Total Students':isParent?'Homework & Updates':'Total Students'}</small><strong>{isSuper?Object.values(schoolStudentCounts).reduce((a,b)=>a+b,0):isParent?'View Portal':studentsLoading?'Loading…':students.length}</strong></div></div>
-       <div className="dash-kpi"><span className="kpi-icon orange">📚</span><div><small>Management Categories</small><strong>{visible.length}</strong></div></div>
-       <div className="dash-kpi"><span className="kpi-icon purple">🧩</span><div><small>Available Modules</small><strong>{visible.reduce((n,g)=>n+g.items.length,0)}</strong></div></div>
-      </div>
-      {isSuper&&<section className="workspace dash-school-overview"><div className="section-head"><div><h2>School-wise Student Overview</h2><p>Student counts are calculated separately using each school's School ID.</p></div><span>{schoolCountsLoading?'Updating counts…':`Total: ${Object.values(schoolStudentCounts).reduce((a,b)=>a+b,0)} students`}</span></div><div className="table-wrap"><table><thead><tr><th>School</th><th>School ID</th><th>Status</th><th>Students</th><th>Action</th></tr></thead><tbody>{schools.filter(s=>!s.legacy&&!['Archived','Deleted'].includes(s.status)).map(s=><tr key={s.id}><td>{s.name}</td><td style={{fontSize:12}}>{s.id}</td><td>{s.status}</td><td><b>{schoolStudentCounts[s.id]??'—'}</b></td><td><button style={secondary} onClick={()=>{setSchool(s.id);setActive('Students');}}>Open School</button></td></tr>)}{!schools.some(s=>!s.legacy&&!['Archived','Deleted'].includes(s.status))&&<tr><td colSpan="5">No online schools found.</td></tr>}</tbody></table></div></section>}
-      <div className="dash-module-heading"><div><h2>Management Modules</h2><p>Search and open the tools available to your account.</p></div><label className="dash-search"><span>⌕</span><input value={queryText} onChange={e=>setQueryText(e.target.value)} placeholder="Search students, fees, attendance, modules…"/></label></div>
-      {visible.map((g,gi)=><section className="dash-category" key={g.title}><div className="dash-category-title"><span>{g.icon}</span><div><h3>{g.title}</h3><small>{g.items.length} modules available</small></div></div><div className="dash-module-grid">{g.items.filter(([n])=>(isSuper?true:isTeacher?teacherCanAction(n,'View'):isParent?['Parent Portal','Homework'].includes(n):!['Schools Management','School Admins','Roles & Permissions','Subscription & Plans','System Settings'].includes(n))).map(([n,ic])=><button className="dash-module" key={n} onClick={()=>{if(n==='Admission'){setStudentError('');setActive('Students');if(!isTeacher||teacherCanAction('Admission','Add'))openNewStudent();}else{setActive(n);}}}><span className="dash-module-icon">{ic}</span><span className="dash-module-text"><b>{n}</b><small>Open module <i>→</i></small></span></button>)}</div></section>)}
-      {visible.length===0&&<div className="pending">No modules match your search. Try another keyword.</div>}
-    </>:null}
-    {active==='School Profile'&&!isSuper?<section className="workspace"><div className="section-head"><div><h2>School Profile</h2><p>Edit school details and send them to Super Admin for approval.</p></div></div>
-      <form onSubmit={submitProfileUpdate} style={{maxWidth:650,display:'grid',gap:14}}>
-       <label>School Name<input required style={inputStyle} value={profileEdit.name} onChange={e=>setProfileEdit(v=>({...v,name:e.target.value}))}/></label>
-       <label>Address<input required style={inputStyle} value={profileEdit.city} onChange={e=>setProfileEdit(v=>({...v,city:e.target.value}))}/></label>
-       <label>Mobile Number<input required style={inputStyle} value={profileEdit.phone} onChange={e=>setProfileEdit(v=>({...v,phone:e.target.value}))}/></label>
-       <label>Owner / Admin Name<input required style={inputStyle} value={profileEdit.adminName} onChange={e=>setProfileEdit(v=>({...v,adminName:e.target.value}))}/></label>
-       <button className="primary" type="submit" disabled={profileRequestBusy||myProfileRequests.some(r=>r.status==='Pending')}>{profileRequestBusy?'Submitting...':'Submit for Super Admin Approval'}</button>
-      </form><div style={{marginTop:22}}><h3>My Profile Update Requests</h3>{myProfileRequests.length===0?<p>No requests submitted yet.</p>:myProfileRequests.map(r=><div className="pending" key={r.id} style={{marginBottom:10}}><b>{r.status}</b><p>Requested school name: {r.proposed?.name}</p></div>)}</div></section>:null}
-     {active==='Profile Update Requests'&&isSuper?<section className="workspace"><div className="section-head"><div><h2>Profile Update Requests</h2><p>Approve or reject school profile changes.</p></div></div>
-      {profileRequests.length===0?<div className="pending">No pending profile update requests.</div>:profileRequests.map(r=><div className="pending" key={r.id} style={{marginBottom:14}}><h3>{r.proposed?.name||r.schoolName}</h3><p><b>Address:</b> {r.proposed?.city}</p><p><b>Mobile:</b> {r.proposed?.phone}</p><p><b>Owner / Admin:</b> {r.proposed?.adminName}</p><p><b>Previous school name:</b> {r.previous?.name}</p><div style={{display:'flex',gap:10,flexWrap:'wrap'}}><button className="primary" disabled={profileRequestBusy} onClick={()=>decideProfileRequest(r,'Approved')}>Approve</button><button style={danger} disabled={profileRequestBusy} onClick={()=>decideProfileRequest(r,'Rejected')}>Reject</button></div></div>)}</section>:null}
-     {active==='Schools Management'&&isSuper?<section className="workspace"><div className="section-head"><div><h2>Schools Management</h2><p>Review registrations and control school access.</p></div><button style={primary} onClick={()=>setShowAddSchool(true)}>＋ Add School</button></div><div className="table-wrap"><table><thead><tr><th>School</th><th>Code</th><th>Admin</th><th>Address</th><th>Status</th><th>Actions</th></tr></thead><tbody>{schools.filter(s=>!s.convertedTo).map(s=><tr key={s.id}><td>{s.name}</td><td>{s.code}</td><td>{s.adminName||'—'}</td><td>{s.city||'—'}</td><td><b>{s.status}</b>{s.legacy?' · Demo (not online yet)':''}</td><td><div style={{display:'flex',gap:5,flexWrap:'wrap'}}>{s.legacy?<button style={primary} onClick={()=>setSchoolAction({school:s,action:'restore'})}>Add to Online Schools</button>:null}{!s.legacy&&s.status==='Pending'&&<button style={primary} onClick={()=>approveSchool(s)}>Approve</button>}{isAppOwner&&!s.legacy&&s.status==='Active'&&<button style={secondary} onClick={()=>holdSchool(s)}>Put On Hold</button>}{isAppOwner&&!s.legacy&&s.status==='On Hold'&&<button style={primary} onClick={()=>restoreSchool(s)}>Restore Active</button>}{isAppOwner&&!s.legacy&&s.status!=='Archived'&&<button style={danger} onClick={()=>archiveSchool(s)}>Archive</button>}{isAppOwner&&!s.legacy&&s.status==='Archived'&&<button style={primary} onClick={()=>restoreSchool(s)}>Restore</button>}</div></td></tr>)}</tbody></table></div></section>:null}
-    {active==='Students'&&(!isTeacher?canViewModule('Students'):(teacherCanAction('Students','View')||teacherCanAction('Admission','View')))&&<section className="workspace"><div className="section-head"><div><h2>Students Management</h2><p>{isSuper?(school==='All Schools'?'Select one school to view its students.':'Showing records for '+(schools.find(s=>s.id===school)?.name||'selected school')):"Only your school's student records are shown."}</p></div>{(!isTeacher||teacherCanAction('Admission','Add'))&&(!isSuper||school!=='All Schools')&&<button style={primary} onClick={openNewStudent}>＋ Add Student</button>}</div>{isSuper&&school==='All Schools'?<div className="pending"><b>Choose a school first</b><p>Student records from different schools are not combined here. Select a school from the top menu or use the School-wise Student Overview on the Dashboard.</p></div>:null}{isTeacher&&<p className="pending">Teacher access: only permitted actions are enabled for your assigned classes.</p>}{studentError&&<p style={{color:'#b91c1c',background:'#fee2e2',padding:10,borderRadius:8}}>{studentError}</p>}{!(isSuper&&school==='All Schools')&&<><div style={{display:'flex',gap:10,flexWrap:'wrap',margin:'15px 0'}}><input style={{...inputStyle,flex:'1 1 220px'}} value={studentSearch} onChange={e=>setStudentSearch(e.target.value)} placeholder="Search name, admission no, PEN, father, phone..."/><select style={{...inputStyle,flex:'0 1 160px'}} value={studentStatusFilter} onChange={e=>setStudentStatusFilter(e.target.value)}><option value="Active">Active Students</option><option value="Transferred">Transferred</option><option value="Inactive">Inactive</option><option value="All">All Records</option></select><select style={{...inputStyle,flex:'0 1 180px'}} value={studentClassFilter} onChange={e=>setStudentClassFilter(e.target.value)}><option>All Classes</option>{(isTeacher?teacherAllowedClasses:classes).map(c=><option key={c} value={c}>{getClassLabel(c)}</option>)}</select></div><div style={{fontSize:13,color:'#64748b',marginBottom:10}}>Total students: <b>{filteredStudents.length}</b> {studentsLoading?' · Loading...':''}</div><div className="table-wrap"><table><thead><tr><th>Name</th><th>Admission No.</th><th>PEN Number</th><th>Class</th><th>Father</th><th>Phone</th><th>Actions</th></tr></thead><tbody>{filteredStudents.map(s=><tr key={s.id}><td>{s.name}</td><td>{s.admissionNo||'—'}</td><td>{s.penNumber||'—'}</td><td>{getClassLabel(s.className)} {s.section}</td><td>{s.fatherName||'—'}</td><td>{s.phone||'—'}</td><td><div style={{display:'flex',gap:5,flexWrap:'wrap'}}><button style={secondary} onClick={()=>setViewStudent(s)}>View</button>{(!isTeacher||teacherCanAction('Admission','Edit',s.className))&&<button style={secondary} onClick={()=>openEditStudent(s)}>Edit</button>}{!isTeacher&&<>{profile?.role==='schooladmin'&&(s.status||'Active')==='Active'&&<button style={danger} onClick={()=>openTransferStudent(s)}>Transfer Out</button>}<button style={secondary} onClick={()=>shareStudent(s,'whatsapp')}>WhatsApp</button><button style={secondary} onClick={()=>shareStudent(s,'sms')}>SMS</button><button style={secondary} onClick={()=>shareStudent(s,'pdf')}>PDF / Print</button></>}</div></td></tr>)}{!studentsLoading&&!filteredStudents.length&&<tr><td colSpan="7" style={{textAlign:'center',padding:25}}>No student records found.</td></tr>}</tbody></table></div></>}</section>}
-    {active==='Attendance'&&canViewModule('Attendance')&&(!isTeacher||teacherCanAction('Attendance','View'))&&!isParent&&<AttendanceModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} students={activeStudents} studentsLoading={studentsLoading} isTeacher={isTeacher} assignedClasses={isTeacher?teacherAllowedClasses:[]} canAddAttendance={!isTeacher||teacherCanAction('Attendance','Add')} canEditAttendance={!isTeacher||teacherCanAction('Attendance','Edit')} onBack={goBack}/> }
-    {active==='Timetable'&&canViewModule('Timetable')&&(!isTeacher||teacherCanAction('Timetable','View'))&&!isParent&&<TimetableModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} students={activeStudents} onBack={goBack}/> }
-    {active==='Roles & Permissions'&&profile?.role==='schooladmin'&&<RolePermissionsModule key={profile?.schoolId||'school-permissions'} schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} profile={profile} user={user} onBack={goBack}/> }
-    {(active==='Parent Portal'||active==='Admit Cards')&&(canViewModule('Parent Portal')||canViewModule('Admit Cards'))&&<ParentPortal profile={profile} schoolId={profile?.schoolId} isAdmin={profile?.role==='schooladmin'||profile?.role==='superadmin'} students={activeStudents} permissionDoc={permissionDoc} uid={user?.uid} onBack={goBack}/> }
-    {active==='Homework'&&canViewModule('Homework')&&<HomeworkModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} students={activeStudents} isTeacher={isTeacher} isParent={isParent} uid={user?.uid||auth.currentUser?.uid||''} onBack={goBack}/> }
-    {active==='Classes & Sections'&&canViewModule('Classes & Sections')&&(!isTeacher||teacherCanAction('Classes & Sections','View'))&&<ClassesSectionsModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} isTeacher={isTeacher} students={activeStudents} onBack={goBack}/> }
-    {active==='Teachers & Staff'&&canViewModule('Teachers & Staff')&&!isTeacher&&<TeachersModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} onBack={goBack}/> }
-    {active==='Teacher Attendance'&&canViewModule('Teacher Attendance')&&(!isTeacher||teacherCanAction('Teacher Attendance','View'))&&!isParent&&<TeacherAttendanceModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} isTeacher={isTeacher} onBack={goBack}/> }
-    {(active==='Examinations'||active==='Results & Report Cards')&&canViewModule(active)&&(!isTeacher||teacherCanAction(active,'View'))&&!isParent&&<ResultsReportCardsModule key={active} schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} students={students} isTeacher={isTeacher} onBack={goBack}/> }
-    {active==='Student Performance & Progress'&&canViewModule('Student Performance & Progress')&&(!isTeacher||!!teacherPermissions['Student Performance & Progress'])&&!isParent&&(!isSuper||school!=='All Schools')&&<StudentPerformanceModule schoolId={isSuper?school:profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} students={activeStudents} isTeacher={isTeacher} onBack={goBack}/> }
-    {active==='Subjects & Syllabus'&&canViewModule('Subjects & Syllabus')&&(!isTeacher||!!teacherPermissions['Subjects & Syllabus'])&&<SubjectsSyllabusModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} isTeacher={isTeacher} onBack={goBack}/> }
-    {groups.find(g=>g.title==='Finance Management')?.items.some(([name])=>name===active)&&(!isTeacher||active==='Fee Collection')&&<FinanceModule active={active} schoolId={isSuper?school:profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):profile?.schoolName||mySchool?.name||''} students={students} profile={profile} userId={user?.uid} isTeacher={isTeacher} teacherPermissions={teacherFinancePermissions} onBack={goBack}/> }
-    {!isParent&&active!=='Dashboard'&&active!=='Students'&&(!isTeacher||teacherCanAction(active,'View'))&&!groups.find(g=>g.title==='Finance Management')?.items.some(([name])=>name===active)&&!(active==='Schools Management'&&isSuper)&&!(active==='School Profile'&&!isSuper)&&!(active==='Profile Update Requests'&&isSuper)&&active!=='Teachers & Staff'&&active!=='Results & Report Cards'&&active!=='Classes & Sections'&&active!=='Subjects & Syllabus'&&active!=='Student Performance & Progress'&&active!=='Attendance'&&active!=='Examinations'&&active!=='Results & Report Cards'&&active!=='Homework'&&active!=='Roles & Permissions'&&<section className="workspace"><div className="module-navigation"><button className="back" onClick={goBack}>← Back</button><button className="back dashboard-direct" onClick={()=>setActive('Dashboard')}>⌂ Dashboard</button></div><h2>{active}</h2><div className="pending"><b>MODULE FOUNDATION</b><p>This module is listed and will be connected in its development phase. Students and school registration are the current live modules.</p></div></section>}
-   </div>
-  </main>
-  {schoolAction&&<div className="overlay"><form className="modal" onSubmit={confirmSchoolAction}><h2>{schoolAction.action==='hold'?'Block School':schoolAction.action==='archive'?'Archive School':'Unblock School'}</h2><p>To prevent accidental changes, type the exact school name to confirm:</p><p><b>{schoolAction.school.name}</b></p><input autoFocus required style={inputStyle} value={typedSchoolName} onChange={e=>setTypedSchoolName(e.target.value)} placeholder="Type school name exactly"/><p style={{fontSize:12,color:'#64748b'}}>This action is saved online in Firebase. Blocking stops the school from using the app while keeping its data. Unblocking restores access. No student, fee, receipt, or other school data is deleted. Permanent deletion is not enabled yet.</p><div className="actions"><button type="button" className="secondary" onClick={()=>setSchoolAction(null)}>Cancel</button><button className="primary" disabled={schoolActionBusy||typedSchoolName.trim()!==schoolAction.school.name}>{schoolActionBusy?'Saving...':'Confirm'}</button></div></form></div>}
-  {showAddSchool&&<div className="overlay"><form className="modal" onSubmit={addSchool}><h2>Add New School</h2><label>School Name<input required value={schoolForm.name} onChange={e=>setSchoolForm({...schoolForm,name:e.target.value})}/></label><label>School Code<input required value={schoolForm.code} onChange={e=>setSchoolForm({...schoolForm,code:e.target.value.toUpperCase()})}/></label><label>City / Address<input value={schoolForm.city} onChange={e=>setSchoolForm({...schoolForm,city:e.target.value})}/></label><div className="actions"><button type="button" className="secondary" onClick={()=>setShowAddSchool(false)}>Cancel</button><button className="primary">Save School</button></div></form></div>}
-  {showStudentForm&&<div className="overlay"><form className="modal" style={{maxWidth:700,maxHeight:'90vh',overflowY:'auto'}} onSubmit={saveStudent}><h2>{editingStudent?'Edit Student':'Add New Student'}</h2>{studentError&&<div role="alert" style={{color:'#991b1b',background:'#fee2e2',border:'1px solid #fecaca',padding:12,borderRadius:8,marginBottom:12,whiteSpace:'pre-wrap'}}>{studentError}</div>}<div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(210px,1fr))',gap:12}}>{[['name','Student Name',true],['admissionNo','Admission Number',false],['penNumber','PEN Number',false],['aadhaarLast4','Aadhaar Last 4 Digits (optional)',false],['admissionDate','Admission Date',false],['fatherName','Father Name',false],['motherName','Mother Name',false],['className','Class',true],['section','Section',false],['dob','Date of Birth',false],['gender','Gender',false],['phone','Parent Mobile Number',false],['whatsapp','WhatsApp Number',false],['email','Email',false],['address','Address',false]].map(([key,label,required])=><label key={key} style={labelStyle}>{label}{key==='className'?<select required style={inputStyle} value={studentForm[key]} onChange={e=>setStudentForm({...studentForm,className:e.target.value,section:''})}><option value="">Select Class</option>{admissionClassNames.map(c=><option key={c} value={c}>{getClassLabel(c)}</option>)}</select>:key==='section'?<select style={inputStyle} value={studentForm.section||''} onChange={e=>setStudentForm({...studentForm,section:e.target.value})} disabled={!studentForm.className||(!admissionSectionOptions.length&&!studentForm.section)}><option value="">{!studentForm.className?'Select Class First':admissionSectionOptions.length?'Select Section':'No Sections Configured'}</option>{admissionSectionOptions.map(section=><option key={section} value={section}>{section}</option>)}{studentForm.section&&!admissionSectionOptions.includes(studentForm.section)&&<option value={studentForm.section}>{studentForm.section} (Existing)</option>}</select>:key==='gender'?<select style={inputStyle} value={studentForm[key]} onChange={e=>setStudentForm({...studentForm,[key]:e.target.value})}><option value="">Select</option><option>Male</option><option>Female</option><option>Other</option></select>:(key==='dob'||key==='admissionDate')?<input type="date" style={inputStyle} value={studentForm[key]||''} onChange={e=>setStudentForm({...studentForm,[key]:e.target.value})}/>:key==='address'?<textarea style={inputStyle} rows="2" value={studentForm[key]} onChange={e=>setStudentForm({...studentForm,[key]:e.target.value})}/>:<input required={required} type={key==='email'?'email':'text'} style={inputStyle} value={studentForm[key]||''} onChange={e=>setStudentForm({...studentForm,[key]:e.target.value})}/>}</label>)}</div><div style={{marginTop:12,padding:12,border:'1px solid #bfdbfe',borderRadius:9,background:'#eff6ff'}}><h3 style={{margin:'0 0 8px',color:'#1d4ed8'}}>Parent Login (Optional)</h3><label style={labelStyle}>Create Parent Password<div style={{display:'flex',gap:8,alignItems:'center'}}><input type={parentPasswordVisible?'text':'password'} minLength={6} style={{...inputStyle,flex:1,minWidth:0}} value={studentForm.parentLoginPassword||''} onChange={e=>setStudentForm({...studentForm,parentLoginPassword:e.target.value})} placeholder="At least 6 characters" autoComplete="new-password"/><button type="button" onClick={()=>setParentPasswordVisible(v=>!v)} aria-label={parentPasswordVisible?'Hide password':'Show password'} title={parentPasswordVisible?'Hide password':'Show password'} style={{border:'1px solid #cbd5e1',background:'#fff',borderRadius:8,padding:'10px 12px',fontSize:18,cursor:'pointer',minWidth:48}}>{parentPasswordVisible?'🙈':'👁️'}</button></div></label><p style={{fontSize:12,color:'#475569',margin:'6px 0 0'}}>Parent will log in with the Parent Mobile Number above and this password. Leave blank to save the student without creating a new Parent Login. Password is sent only to Firebase Authentication and is never stored in Firestore. On the free Firebase plan, an existing Parent password cannot be reset by School Admin from this form.</p></div>{academicSetupLoading?<p style={{fontSize:12,color:'#64748b'}}>Loading this school's Classes & Sections…</p>:activeAcademicSession?<p style={{fontSize:12,color:'#64748b'}}>Sections are loaded from Classes & Sections · Session {activeAcademicSession.name}.</p>:<p style={{fontSize:12,color:'#b45309'}}>No active Academic Session found. Set up a session and classes in Classes & Sections to use the linked Section dropdown.</p>}<h3 style={{gridColumn:'1/-1',margin:'10px 0 0',color:'#1d4ed8'}}>Fee Setup · Academic Year</h3><label style={labelStyle}>Academic Year<input style={inputStyle} value={studentForm.academicYear||'2026-27'} onChange={e=>setStudentForm({...studentForm,academicYear:e.target.value})} placeholder="2026-27"/></label><label style={labelStyle}>Admission Type<select style={inputStyle} value={studentForm.admissionType||'New Admission'} onChange={e=>setStudentForm({...studentForm,admissionType:e.target.value})}><option>New Admission</option><option>Renewal</option></select></label><label style={labelStyle}>{studentForm.admissionType==='Renewal'?'Renewal Fee (₹)':'Admission Fee (₹)'}<input type="number" min="0" style={inputStyle} value={studentForm.admissionType==='Renewal'?(studentForm.renewalFee??'2000'):(studentForm.admissionFee??'3000')} onChange={e=>setStudentForm({...studentForm,[studentForm.admissionType==='Renewal'?'renewalFee':'admissionFee']:e.target.value})}/></label><label style={labelStyle}>Admission/Renewal Status<select style={inputStyle} value={studentForm.admissionFeeStatus||'Pending'} onChange={e=>setStudentForm({...studentForm,admissionFeeStatus:e.target.value})}><option>Pending</option><option>Paid</option></select></label><label style={labelStyle}>Annual Exam Fee (₹)<input type="number" min="0" style={inputStyle} value={studentForm.examFee||'0'} onChange={e=>setStudentForm({...studentForm,examFee:e.target.value})}/></label><label style={labelStyle}>Exam Fee Status<select style={inputStyle} value={studentForm.examFeeStatus||'Pending'} onChange={e=>setStudentForm({...studentForm,examFeeStatus:e.target.value})}><option>Pending</option><option>Paid</option></select></label><label style={labelStyle}>Monthly School Fee (₹)<input type="number" min="0" required style={inputStyle} value={studentForm.monthlySchoolFee||''} onChange={e=>setStudentForm({...studentForm,monthlySchoolFee:e.target.value})}/></label><label style={labelStyle}>Transport Required?<select style={inputStyle} value={studentForm.transportOpted||'No'} onChange={e=>setStudentForm({...studentForm,transportOpted:e.target.value})}><option>No</option><option>Yes</option></select></label>{studentForm.transportOpted==='Yes'&&<><label style={labelStyle}>Van Start Date<input required type="date" style={inputStyle} value={studentForm.vanStartDate||studentForm.admissionDate||''} onChange={e=>setStudentForm({...studentForm,vanStartDate:e.target.value})}/></label><label style={labelStyle}>Van Route<select style={inputStyle} value={studentForm.vanRoute||''} onChange={e=>{const rates={Basrahi:900,Bake:750,Alipur:850,Pilkhuwa:600,Mauaima:600,Dubahi:650};setStudentForm({...studentForm,vanRoute:e.target.value,monthlyVanFee:String(rates[e.target.value]||0)})}}><option value="">Select Route</option>{['Basrahi','Bake','Alipur','Pilkhuwa','Mauaima','Dubahi'].map(r=><option key={r}>{r}</option>)}</select></label><label style={labelStyle}>Monthly Van Fee (₹)<input type="number" min="0" style={inputStyle} value={studentForm.monthlyVanFee||'0'} onChange={e=>setStudentForm({...studentForm,monthlyVanFee:e.target.value})}/></label></>}<label style={labelStyle}>Other Fee Name (Optional)<input style={inputStyle} value={studentForm.otherFeeName||''} onChange={e=>setStudentForm({...studentForm,otherFeeName:e.target.value})}/></label><label style={labelStyle}>Other Fee Amount (₹)<input type="number" min="0" style={inputStyle} value={studentForm.otherFeeAmount||'0'} onChange={e=>setStudentForm({...studentForm,otherFeeAmount:e.target.value})}/></label><div style={{gridColumn:'1/-1',background:'#eff6ff',padding:12,borderRadius:8,fontSize:13}}>Fee summary: Admission/Renewal ₹{Number(studentForm.admissionType==='Renewal'?studentForm.renewalFee:studentForm.admissionFee)||0} · Exam ₹{Number(studentForm.examFee)||0} · Monthly School ₹{Number(studentForm.monthlySchoolFee)||0} · Monthly Van ₹{studentForm.transportOpted==='Yes'?Number(studentForm.monthlyVanFee)||0:0} · Other ₹{Number(studentForm.otherFeeAmount)||0}</div><p style={{fontSize:12,color:'#64748b'}}>School: {isSuper?(school==='All Schools'?'Select a school from the top list':schools.find(s=>s.id===school)?.name):profile?.schoolName}</p><div className="actions"><button type="button" className="secondary" onClick={()=>studentActions(studentForm,'view')}>View</button><button type="button" className="secondary" onClick={()=>studentActions(studentForm,'share')}>Share</button><button type="button" className="secondary" onClick={()=>studentActions(studentForm,'print')}>Print / Download PDF</button><button type="button" className="secondary" onClick={()=>studentActions(studentForm,'copy')}>Copy</button><button type="button" className="secondary" onClick={()=>setShowStudentForm(false)}>Cancel</button><button className="primary" disabled={savingStudent}>{savingStudent?'Saving...':'Save Student'}</button></div></form></div>}
-  {transferStudent&&<div className="overlay"><div className="modal" style={{maxWidth:620}}><h2>Transfer Out / School Leaving</h2><p style={{color:'#64748b'}}>This will remove the student from active lists but preserve the admission record and history.</p><form onSubmit={confirmStudentTransfer} style={{display:'grid',gap:12}}><label style={labelStyle}>Student<input style={inputStyle} value={`${transferStudent.name||''} · ${transferStudent.admissionNo||''}`} readOnly/></label><label style={labelStyle}>Leaving Date<input type="date" required style={inputStyle} value={transferForm.leavingDate} onChange={e=>setTransferForm(v=>({...v,leavingDate:e.target.value}))}/></label><label style={labelStyle}>Leaving Reason (Required)<textarea required rows={3} style={inputStyle} value={transferForm.reason} onChange={e=>setTransferForm(v=>({...v,reason:e.target.value}))} placeholder="Write why the student is leaving the school..."/></label><label style={labelStyle}>New School Name (Optional)<input style={inputStyle} value={transferForm.newSchoolName} onChange={e=>setTransferForm(v=>({...v,newSchoolName:e.target.value}))}/></label><label style={labelStyle}>New School Address (Optional)<textarea rows={2} style={inputStyle} value={transferForm.newSchoolAddress} onChange={e=>setTransferForm(v=>({...v,newSchoolAddress:e.target.value}))}/></label><label style={labelStyle}>Remarks (Optional)<textarea rows={2} style={inputStyle} value={transferForm.remarks} onChange={e=>setTransferForm(v=>({...v,remarks:e.target.value}))}/></label><div className="actions"><button type="button" style={secondary} onClick={()=>setTransferStudent(null)}>Cancel</button><button type="submit" style={danger} disabled={transferBusy}>{transferBusy?'Saving...':'Confirm Transfer Out'}</button></div></form></div></div>}
-  {viewStudent&&<div className="overlay"><div className="modal" style={{maxWidth:560}}><h2>Student Details</h2>{Object.entries({Name:viewStudent.name,'Admission No.':viewStudent.admissionNo,'PEN Number':viewStudent.penNumber,'Father Name':viewStudent.fatherName,'Mother Name':viewStudent.motherName,Class:`${viewStudent.className||''} ${viewStudent.section||''}`,'Date of Birth':viewStudent.dob,Gender:viewStudent.gender,Phone:viewStudent.phone,WhatsApp:viewStudent.whatsapp,Email:viewStudent.email,Address:viewStudent.address,School:viewStudent.schoolName,'Academic Year':viewStudent.feeConfig?.academicYear||viewStudent.academicYear,'Admission Type':viewStudent.feeConfig?.admissionType,'Admission / Renewal Fee':`₹${viewStudent.feeConfig?.admissionFee??0} · ${viewStudent.feeConfig?.admissionFeeStatus||'Pending'}`,'Annual Exam Fee':`₹${viewStudent.feeConfig?.examFee??0} · ${viewStudent.feeConfig?.examFeeStatus||'Pending'}`,'Monthly School Fee':`₹${viewStudent.feeConfig?.monthlySchoolFee??0}`,'Transport':viewStudent.feeConfig?.transportOpted?`${viewStudent.feeConfig?.vanRoute||''} · ₹${viewStudent.feeConfig?.monthlyVanFee??0}/month`:'No','Van Start Date':viewStudent.feeConfig?.vanStartDate||'—','Other Fee':`${viewStudent.feeConfig?.otherFeeName||'—'} · ₹${viewStudent.feeConfig?.otherFeeAmount??0}`}).map(([k,v])=><p key={k} style={{borderBottom:'1px solid #e2e8f0',padding:'7px 0',margin:0}}><b>{k}:</b> {v||'—'}</p>)}<div className="actions"><button style={secondary} onClick={()=>studentActions(viewStudent,'share')}>Share</button><button style={secondary} onClick={()=>studentActions(viewStudent,'print')}>Print / Download PDF</button><button style={secondary} onClick={()=>studentActions(viewStudent,'copy')}>Copy</button><button style={primary} onClick={()=>setViewStudent(null)}>Close</button></div></div></div>}
- </div>;
+  {message&&<div style={{...card,background:message.includes('failed')?'#fef2f2':'#f0fdf4',color:message.includes('failed')?'#991b1b':'#166534'}}>{message}</div>}
+  <div style={card}><h3 style={{marginTop:0}}>Recent Permission History</h3>{audit.length?audit.map(a=><div key={a.id} style={{padding:'8px 0',borderTop:'1px solid #e2e8f0',fontSize:13}}><b>{a.actorName||'Admin'}</b> · {a.target} · {a.change}<div style={{color:'#64748b',fontSize:11}}>{a.createdAt?.toDate?.().toLocaleString?.()||'Recently'}</div></div>):<div style={{color:'#64748b',fontSize:13}}>No permission changes recorded yet.</div>}</div>
+  <div style={{...card,background:'#fffbeb',borderColor:'#fde68a',fontSize:12,color:'#92400e'}}>Security note: These settings provide permission administration and audit history. Existing Firebase collection rules continue to enforce their current data restrictions. Module-specific action enforcement must be added to each module's Firestore rules before relying on Add/Edit/Delete controls as a complete security boundary.</div>
+ </section>;
 }
-const styles={center:{minHeight:'100vh',display:'flex',justifyContent:'center',alignItems:'center',padding:20,background:'#eef3fb',fontFamily:'Arial,sans-serif'},loginCard:{width:'100%',maxWidth:460,background:'#fff',padding:28,borderRadius:18,boxShadow:'0 10px 35px rgba(0,0,0,.10)',boxSizing:'border-box'},label:{display:'block',marginTop:14,marginBottom:7,fontWeight:600,color:'#334155'},loginInput:{width:'100%',padding:13,border:'1px solid #cbd5e1',borderRadius:9,fontSize:16,boxSizing:'border-box'},loginButton:{width:'100%',marginTop:22,padding:14,background:'#2457d6',color:'#fff',border:0,borderRadius:9,fontSize:16,fontWeight:700},error:{color:'#b91c1c',background:'#fee2e2',padding:10,borderRadius:8,fontSize:13}};
