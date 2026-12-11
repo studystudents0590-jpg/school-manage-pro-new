@@ -250,8 +250,11 @@ export default function App(){
     ))||null;
    }
    const assigned=Array.isArray(profile.classes)?profile.classes:[];
+   // Match Firestore Rules: when no individual/legacy classAccess override is
+   // saved, the teacher's own assigned classes are the default allowed scope.
+   // An explicitly saved empty array remains an intentional deny-all setting.
    const savedClassAccess=Array.isArray(grant?.classAccess)?grant.classAccess:
-    (Array.isArray(profile.permissions?.classAccess)?profile.permissions.classAccess:[]);
+    (Array.isArray(profile.permissions?.classAccess)?profile.permissions.classAccess:assigned);
    const allowedClasses=assigned.filter(c=>savedClassAccess.some(v=>normalizeClassKey(v)===normalizeClassKey(c)));
    if(!allowedClasses.length){
     setStudents([]);setStudentsLoading(false);
