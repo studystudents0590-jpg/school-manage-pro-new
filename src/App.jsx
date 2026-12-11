@@ -276,22 +276,37 @@ export default function App(){
    if(!studentClassValues.length){setStudents([]);setStudentsLoading(false);return;}
    const snapshotsByClass=new Map();
    const receivedClasses=new Set();
+   const successfulClasses=new Set();
+   const failedClasses=new Map();
    const unsubscribers=[];
    const publishStudents=()=>{
     const merged=new Map();
     snapshotsByClass.forEach(snap=>snap.docs.forEach(d=>merged.set(d.id,{id:d.id,...d.data()})));
     setStudents([...merged.values()]);
-    if(receivedClasses.size===studentClassValues.length)setStudentsLoading(false);
+    // A grade may be stored using more than one legacy label (for example
+    // "7" or "7th"). Firestore can reject an alias query even when another
+    // alias for the same permitted grade succeeds. Do not show a misleading
+    // red error for those partial alias failures if any permitted student
+    // query has succeeded and returned the records.
+    if(receivedClasses.size===studentClassValues.length){
+     setStudentsLoading(false);
+     if(successfulClasses.size>0)setStudentError('');
+     else{
+      const firstFailure=failedClasses.entries().next().value;
+      if(firstFailure)setStudentError(`Students data load failed for ${firstFailure[0]}: ${firstFailure[1]}`);
+     }
+    }
    };
    studentClassValues.forEach(className=>{
     const classQuery=query(collection(db,'students'),where('schoolId','==',targetSchool),where('className','==',className));
     const stop=onSnapshot(classQuery,snap=>{
      snapshotsByClass.set(className,snap);
      receivedClasses.add(className);
+     successfulClasses.add(className);
      publishStudents();
     },e=>{
      receivedClasses.add(className);
-     setStudentError(previous=>previous||`Students data load failed for ${className}: ${e.message}`);
+     failedClasses.set(className,e.message);
      publishStudents();
     });
     unsubscribers.push(stop);
