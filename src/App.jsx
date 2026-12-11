@@ -52,6 +52,7 @@ const secondary={background:'#eef2ff',color:'#1e40af',border:0,borderRadius:8,pa
 const danger={background:'#fee2e2',color:'#b91c1c',border:0,borderRadius:8,padding:'9px 12px',fontWeight:600,cursor:'pointer'};
 const APP_OWNER_UID='axjtzbtoMzXJlqHUdUgZykDYgSw2';
 const migrateTeacherLoginCall=httpsCallable(getFunctions(), 'migrateTeacherLogin');
+const getTeacherStudentsCall=httpsCallable(getFunctions(), 'getTeacherStudents');
 const normalizeParentPhone=value=>{let digits=String(value||'').replace(/\D/g,'');if(digits.length===10)digits='91'+digits;return digits;};
 const parentAuthEmail=value=>`parent${normalizeParentPhone(value)}@parents.schoolmanagerpro.app`;
 const schoolAdminAuthEmail=value=>`admin${normalizeParentPhone(value)}@admins.schoolmanagerpro.app`;
@@ -236,89 +237,28 @@ export default function App(){
   // cached by a previous School Admin session appear as Teacher results.
   setStudents([]);setStudentsLoading(true);setStudentError('');
   if(isTeacher){
-   const assignedClasses=Array.isArray(profile.classes)?profile.classes:[];
-   // Use the saved individual classAccess from schoolPermissions (the same
-   // source used by the permission panel and Firestore rules). On a direct
-   // Teacher login, do not query every assigned class: Firestore rejects a
-   // query containing classes that this teacher was not granted.
-   // A direct Teacher login can render before the schoolPermissions snapshot
-   // has completed. Wait for the saved permissions document before querying students.
-   if(permissionDocLoading || permissionDoc===null){
-    setStudentsLoading(true);
-    return;
-   }
-   if(permissionDoc?.__loadError){
-    setStudents([]);
-    setStudentsLoading(false);
-    setStudentError('Teacher permissions could not be loaded. Check the schoolPermissions Firestore read rule for this teacher account, then sign in again.');
-    return;
-   }
-   const currentPermissionUsers=permissionDoc?.users&&typeof permissionDoc.users==='object'?permissionDoc.users:{};
-   const legacyPermissionUsers=permissionDoc?.individualUsers&&typeof permissionDoc.individualUsers==='object'?permissionDoc.individualUsers:{};
-   const permissionUsers={...legacyPermissionUsers,...currentPermissionUsers};
-   const hasTeacherPermissionRecord=record=>!!record&&(!!record.permissions||Array.isArray(record.classAccess));
-   // Resolve across BOTH current and legacy maps. A non-empty `users` map may
-   // contain other people while this teacher's actual grant remains in
-   // `individualUsers`; never discard that valid legacy grant.
-   const directCandidates=[user?.uid?currentPermissionUsers[user.uid]:null,user?.uid?legacyPermissionUsers[user.uid]:null];
-   const directUserRecord=directCandidates.find(hasTeacherPermissionRecord)||null;
-   const linkedCandidates=[...Object.values(currentPermissionUsers),...Object.values(legacyPermissionUsers)];
-   const linkedUserRecord=directUserRecord||linkedCandidates.find(record=>hasTeacherPermissionRecord(record)&&(
-    (profile?.teacherId&&(record.teacherId===profile.teacherId))||
-    (user?.uid&&(record.authUid===user.uid||record.uid===user.uid))
-   ));
-   const savedClassAccess=Array.isArray(linkedUserRecord?.classAccess)?linkedUserRecord.classAccess:(Array.isArray(teacherPermissions.classAccess)?teacherPermissions.classAccess:[]);
-   const allowedClasses=assignedClasses.filter(c=>savedClassAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));
-   if(permissionDocLoading){setStudentsLoading(true);return;}
-   if(!(teacherCanAction('Students','View')||teacherCanAction('Admission','View')||teacherCanAction('Attendance','View')||teacherCanAction('Fee Collection','View')||teacherCanAction('Fee Status','View')||teacherCanAction('Student Performance & Progress','View'))||!allowedClasses.length){setStudents([]);setStudentsLoading(false);return;}
-   // Query each explicitly permitted class separately. Firestore Security Rules
-   // are not filters: a single `in` query can be rejected when the rules engine
-   // cannot prove every possible class value is allowed for this teacher.
-   // Exact per-class equality keeps each query within the saved class grant and
-   // avoids requiring a School Admin login to warm up permission/cache state.
-   // Query legacy stored variants of each explicitly granted grade. The
-   // matching Firestore rule authorizes aliases only when both profile.classes
-   // and individual classAccess grant the same normalized grade.
-   const studentClassValues=[...new Set(allowedClasses.flatMap(value=>classAliases(value)))];
-   if(!studentClassValues.length){setStudents([]);setStudentsLoading(false);return;}
-   const snapshotsByClass=new Map();
-   const receivedClasses=new Set();
-   const successfulClasses=new Set();
-   const failedClasses=new Map();
-   const unsubscribers=[];
-   const publishStudents=()=>{
-    const merged=new Map();
-    snapshotsByClass.forEach(snap=>snap.docs.forEach(d=>merged.set(d.id,{id:d.id,...d.data()})));
-    setStudents([...merged.values()]);
-    // A grade may be stored using more than one legacy label (for example
-    // "7" or "7th"). Firestore can reject an alias query even when another
-    // alias for the same permitted grade succeeds. Do not show a misleading
-    // red error for those partial alias failures if any permitted student
-    // query has succeeded and returned the records.
-    if(receivedClasses.size===studentClassValues.length){
-     setStudentsLoading(false);
-     if(successfulClasses.size>0)setStudentError('');
-     else{
-      const firstFailure=failedClasses.entries().next().value;
-      if(firstFailure)setStudentError(`Students data load failed for ${firstFailure[0]}: ${firstFailure[1]}`);
+   // Fetch teacher student rows through a callable that verifies the teacher,
+   // school, saved individual class grant and module permission on the server.
+   // This avoids Firestore query-rule evaluation failures on a fresh login;
+   // the callable returns only this teacher's explicitly granted classes.
+   let cancelled=false;
+   setStudentsLoading(true);
+   setStudentError('');
+   (async()=>{
+    try{
+     const result=await withAuthTimeout(getTeacherStudentsCall({}), 'Loading permitted Teacher students', 20000);
+     const rows=Array.isArray(result?.data?.students)?result.data.students:[];
+     if(!cancelled){setStudents(rows);setStudentsLoading(false);setStudentError('');}
+    }catch(error){
+     console.error('Teacher student callable failed:',error);
+     if(!cancelled){
+      setStudents([]);setStudentsLoading(false);
+      const code=error?.code||error?.details?.code||'';
+      setStudentError('Teacher students could not be loaded: '+(error?.message||'Server permission check failed')+(code?' ('+code+')':''));
      }
     }
-   };
-   studentClassValues.forEach(className=>{
-    const classQuery=query(collection(db,'students'),where('schoolId','==',targetSchool),where('className','==',className));
-    const stop=onSnapshot(classQuery,snap=>{
-     snapshotsByClass.set(className,snap);
-     receivedClasses.add(className);
-     successfulClasses.add(className);
-     publishStudents();
-    },e=>{
-     receivedClasses.add(className);
-     failedClasses.set(className,e.message);
-     publishStudents();
-    });
-    unsubscribers.push(stop);
-   });
-   return ()=>unsubscribers.forEach(stop=>stop());
+   })();
+   return ()=>{cancelled=true;};
   }
   const q=query(collection(db,'students'),where('schoolId','==',targetSchool));
   return onSnapshot(q,snap=>{setStudents(snap.docs.map(d=>({id:d.id,...d.data()})));setStudentsLoading(false);},e=>{setStudentError('Students data load failed: '+e.message);setStudentsLoading(false);});
@@ -674,7 +614,7 @@ export default function App(){
   </aside>
   <main className="main"><header className="top"><button className="mobile-menu-toggle" type="button" onClick={()=>setMobileNavOpen(v=>!v)} aria-label="Toggle navigation">☰</button><div><b>{active}</b><small>{isSuper?'Super Admin':isTeacher?`${profile?.displayName||'Teacher'} · ${profile?.schoolName||''}`:mySchool?.name||profile?.schoolName||'School Admin'} · School Manager Pro</small></div><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>{active!=='Dashboard'&&<><button className="secondary" type="button" onClick={goBack}>← Back</button><button className="secondary" type="button" onClick={()=>setActive('Dashboard')}>⌂ Dashboard</button></>}{isSuper&&<select value={school} onChange={e=>setSchool(e.target.value)}><option>All Schools</option>{schools.filter(s=>!s.legacy&&!['On Hold','Archived','Deleted'].includes(s.status)).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select>}<button className="secondary" onClick={logout}>Logout</button></div></header>
    <div className="content">
-    {active==='Dashboard'?<>
+    {active==='Roles & Permissions'&&profile?.role==='schooladmin' ? <RolePermissionsModule key={'role-permissions-'+(profile?.schoolId||'')} schoolId={profile?.schoolId||''} profile={profile} user={user} onBack={goBack}/> : active==='Dashboard'?<>
       <section className="dash-welcome">
        <div className="dash-welcome-copy">
         <span className="eyebrow">{isSuper?'SUPER ADMIN WORKSPACE':isTeacher?'TEACHER WORKSPACE':isParent?'PARENT WORKSPACE':'SCHOOL ADMIN WORKSPACE'}</span>
@@ -709,7 +649,6 @@ export default function App(){
     {active==='Students'&&(!isTeacher?canViewModule('Students'):(teacherCanAction('Students','View')||teacherCanAction('Admission','View')))&&<section className="workspace"><div className="section-head"><div><h2>Students Management</h2><p>{isSuper?(school==='All Schools'?'Select one school to view its students.':'Showing records for '+(schools.find(s=>s.id===school)?.name||'selected school')):"Only your school's student records are shown."}</p></div>{(!isTeacher||teacherCanAction('Admission','Add'))&&(!isSuper||school!=='All Schools')&&<button style={primary} onClick={openNewStudent}>＋ Add Student</button>}</div>{isSuper&&school==='All Schools'?<div className="pending"><b>Choose a school first</b><p>Student records from different schools are not combined here. Select a school from the top menu or use the School-wise Student Overview on the Dashboard.</p></div>:null}{isTeacher&&<p className="pending">Teacher access: only permitted actions are enabled for your assigned classes.</p>}{studentError&&<p style={{color:'#b91c1c',background:'#fee2e2',padding:10,borderRadius:8}}>{studentError}</p>}{!(isSuper&&school==='All Schools')&&<><div style={{display:'flex',gap:10,flexWrap:'wrap',margin:'15px 0'}}><input style={{...inputStyle,flex:'1 1 220px'}} value={studentSearch} onChange={e=>setStudentSearch(e.target.value)} placeholder="Search name, admission no, PEN, father, phone..."/><select style={{...inputStyle,flex:'0 1 160px'}} value={studentStatusFilter} onChange={e=>setStudentStatusFilter(e.target.value)}><option value="Active">Active Students</option><option value="Transferred">Transferred</option><option value="Inactive">Inactive</option><option value="All">All Records</option></select><select style={{...inputStyle,flex:'0 1 180px'}} value={studentClassFilter} onChange={e=>setStudentClassFilter(e.target.value)}><option>All Classes</option>{(isTeacher?teacherAllowedClasses:classes).map(c=><option key={c} value={c}>{getClassLabel(c)}</option>)}</select></div><div style={{fontSize:13,color:'#64748b',marginBottom:10}}>Total students: <b>{filteredStudents.length}</b> {studentsLoading?' · Loading...':''}</div><div className="table-wrap"><table><thead><tr><th>Name</th><th>Admission No.</th><th>PEN Number</th><th>Class</th><th>Father</th><th>Phone</th><th>Actions</th></tr></thead><tbody>{filteredStudents.map(s=><tr key={s.id}><td>{s.name}</td><td>{s.admissionNo||'—'}</td><td>{s.penNumber||'—'}</td><td>{getClassLabel(s.className)} {s.section}</td><td>{s.fatherName||'—'}</td><td>{s.phone||'—'}</td><td><div style={{display:'flex',gap:5,flexWrap:'wrap'}}><button style={secondary} onClick={()=>setViewStudent(s)}>View</button>{(!isTeacher||teacherCanAction('Admission','Edit',s.className))&&<button style={secondary} onClick={()=>openEditStudent(s)}>Edit</button>}{!isTeacher&&<>{profile?.role==='schooladmin'&&(s.status||'Active')==='Active'&&<button style={danger} onClick={()=>openTransferStudent(s)}>Transfer Out</button>}<button style={secondary} onClick={()=>shareStudent(s,'whatsapp')}>WhatsApp</button><button style={secondary} onClick={()=>shareStudent(s,'sms')}>SMS</button><button style={secondary} onClick={()=>shareStudent(s,'pdf')}>PDF / Print</button></>}</div></td></tr>)}{!studentsLoading&&!filteredStudents.length&&<tr><td colSpan="7" style={{textAlign:'center',padding:25}}>No student records found.</td></tr>}</tbody></table></div></>}</section>}
     {active==='Attendance'&&canViewModule('Attendance')&&(!isTeacher||teacherCanAction('Attendance','View'))&&!isParent&&<AttendanceModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} students={activeStudents} studentsLoading={studentsLoading} isTeacher={isTeacher} assignedClasses={isTeacher?teacherAllowedClasses:[]} canAddAttendance={!isTeacher||teacherCanAction('Attendance','Add')} canEditAttendance={!isTeacher||teacherCanAction('Attendance','Edit')} onBack={goBack}/> }
     {active==='Timetable'&&canViewModule('Timetable')&&(!isTeacher||teacherCanAction('Timetable','View'))&&!isParent&&<TimetableModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} students={activeStudents} onBack={goBack}/> }
-    {active==='Roles & Permissions'&&profile?.role==='schooladmin'&&<RolePermissionsModule key={profile?.schoolId||'school-permissions'} schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} profile={profile} user={user} onBack={goBack}/> }
     {(active==='Parent Portal'||active==='Admit Cards')&&(canViewModule('Parent Portal')||canViewModule('Admit Cards'))&&<ParentPortal profile={profile} schoolId={profile?.schoolId} isAdmin={profile?.role==='schooladmin'||profile?.role==='superadmin'} students={activeStudents} permissionDoc={permissionDoc} uid={user?.uid} onBack={goBack}/> }
     {active==='Homework'&&canViewModule('Homework')&&<HomeworkModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} students={activeStudents} isTeacher={isTeacher} isParent={isParent} uid={user?.uid||auth.currentUser?.uid||''} onBack={goBack}/> }
     {active==='Classes & Sections'&&canViewModule('Classes & Sections')&&(!isTeacher||teacherCanAction('Classes & Sections','View'))&&<ClassesSectionsModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} isTeacher={isTeacher} students={activeStudents} onBack={goBack}/> }
