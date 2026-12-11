@@ -54,7 +54,7 @@ export const normalizeClassKey = value => {
 
 export const classAliases = value => {
   const key = normalizeClassKey(value);
-  if (!/^\\d+$/.test(key) || Number(key) < 1 || Number(key) > 12) {
+  if (!/^\d+$/.test(key) || Number(key) < 1 || Number(key) > 12) {
     return [String(value ?? '').trim()].filter(Boolean);
   }
   const n = Number(key);
