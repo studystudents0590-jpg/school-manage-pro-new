@@ -299,3 +299,78 @@ exports.migrateTeacherLogin=onCall(async(request)=>{
  await batch.commit();
  return {success:true,phone,email};
 });
+
+// Secure Teacher student loader. Admin SDK bypasses client Firestore query-rule
+// limitations, so this callable performs the complete authorization check first
+// and returns only records from the teacher's own school and saved class grants.
+function teacherClassKey(value){
+ return String(value||'').trim().toLowerCase().replace(/^class\s*/,'').replace(/(st|nd|rd|th)$/,'').replace(/\s+/g,'');
+}
+function teacherClassAliases(value){
+ const raw=String(value||'').trim();
+ const key=teacherClassKey(raw);
+ if(!key)return [];
+ const n=Number(key);
+ if(Number.isInteger(n)&&n>=1&&n<=12){
+  const suffix=n===1?'st':n===2?'nd':n===3?'rd':'th';
+  return [...new Set([raw,String(n),`${n}${suffix}`,`Class ${n}`,`Class ${n}${suffix}`])];
+ }
+ return [raw];
+}
+function teacherHasViewGrant(config,teacher,record,moduleNames){
+ const individual=record?.permissions||{};
+ const roles=config.roles||config.rolePermissions||{};
+ const role=roles.teacher||roles.Teacher||{};
+ const legacy=teacher.permissions||{};
+ for(const name of moduleNames){
+  const userAction=individual[name]||{};
+  const roleAction=role[name]||{};
+  if(Object.prototype.hasOwnProperty.call(userAction,'View')){if(userAction.View===true)return true;continue;}
+  if(Object.prototype.hasOwnProperty.call(roleAction,'View')){if(roleAction.View===true)return true;continue;}
+  if(legacy[`${name}: View`]===true||legacy[name]===true)return true;
+  if(name==='Admission'&&(legacy['Admission: Add']===true||legacy.Admission===true))return true;
+ }
+ return false;
+}
+exports.getTeacherStudents=onCall({timeoutSeconds:60,memory:'256MiB'},async(request)=>{
+ if(!request.auth)throw new HttpsError('unauthenticated','Please sign in again.');
+ const uid=request.auth.uid;
+ const userSnap=await db.collection('users').doc(uid).get();
+ const userData=userSnap.data()||{};
+ if(!userSnap.exists||userData.role!=='teacher'||typeof userData.schoolId!=='string'||typeof userData.teacherId!=='string'){
+  throw new HttpsError('permission-denied','This account is not linked to an active Teacher profile.');
+ }
+ const [teacherSnap,schoolSnap,permissionSnap]=await Promise.all([
+  db.collection('teachers').doc(userData.teacherId).get(),
+  db.collection('schools').doc(userData.schoolId).get(),
+  db.collection('schoolPermissions').doc(userData.schoolId).get()
+ ]);
+ if(!teacherSnap.exists)throw new HttpsError('permission-denied','Teacher profile was not found.');
+ const teacher=teacherSnap.data()||{};
+ if(teacher.teacherAuthUid!==uid||teacher.schoolId!==userData.schoolId||teacher.status!=='Active'){
+  throw new HttpsError('permission-denied','Teacher profile is inactive or linked to another login.');
+ }
+ if(!schoolSnap.exists||schoolSnap.data().status!=='Active')throw new HttpsError('failed-precondition','School is not active.');
+ const config=permissionSnap.exists?permissionSnap.data()||{}:{};
+ const currentUsers=config.users&&typeof config.users==='object'?config.users:{};
+ const legacyUsers=config.individualUsers&&typeof config.individualUsers==='object'?config.individualUsers:{};
+ const usable=r=>!!r&&(!!r.permissions||Array.isArray(r.classAccess));
+ const record=[currentUsers[uid],legacyUsers[uid],currentUsers[userData.teacherId],legacyUsers[userData.teacherId],...Object.values(currentUsers),...Object.values(legacyUsers)]
+  .find(r=>usable(r)&&((r.authUid===uid||r.uid===uid||r.teacherId===userData.teacherId)||r===currentUsers[uid]||r===legacyUsers[uid]||r===currentUsers[userData.teacherId]||r===legacyUsers[userData.teacherId]))||null;
+ const assigned=Array.isArray(teacher.classes)?teacher.classes:[];
+ const saved=Array.isArray(record?.classAccess)?record.classAccess:(Array.isArray(teacher.permissions?.classAccess)?teacher.permissions.classAccess:[]);
+ const allowed=assigned.filter(c=>saved.some(x=>teacherClassKey(x)===teacherClassKey(c)));
+ if(!allowed.length)return {students:[],allowedClasses:[],message:'No class access has been granted to this Teacher.'};
+ if(!teacherHasViewGrant(config,teacher,record,['Students','Admission','Attendance','Fee Collection','Fee Status','Student Performance & Progress'])){
+  throw new HttpsError('permission-denied','The School Admin has not granted View access to student records.');
+ }
+ const classNames=[...new Set(allowed.flatMap(teacherClassAliases))];
+ const snapshots=await Promise.all(classNames.map(className=>db.collection('students')
+  .where('schoolId','==',userData.schoolId).where('className','==',className).get()));
+ const merged=new Map();
+ snapshots.forEach(snap=>snap.docs.forEach(d=>{
+  const row=d.data();
+  if(row.schoolId===userData.schoolId&&allowed.some(c=>teacherClassKey(c)===teacherClassKey(row.className)))merged.set(d.id,{id:d.id,...row});
+ }));
+ return {students:[...merged.values()],allowedClasses:allowed};
+});
