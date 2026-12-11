@@ -1,5 +1,5 @@
 
-const CACHE_NAME = 'school-manager-pro-v1';
+const CACHE_NAME = 'school-manager-pro-v2';
 
 self.addEventListener('install', event => {
   self.skipWaiting();
