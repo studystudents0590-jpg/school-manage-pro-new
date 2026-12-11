@@ -231,7 +231,9 @@ export default function App(){
   }
   const targetSchool=profile.role==='superadmin'?school:profile.schoolId;
   if(!targetSchool){setStudents([]);setStudentsLoading(false);return;}
-  setStudentsLoading(true);setStudentError('');
+  // Start every account/school load from a clean state. Never let records
+  // cached by a previous School Admin session appear as Teacher results.
+  setStudents([]);setStudentsLoading(true);setStudentError('');
   if(isTeacher){
    const assignedClasses=Array.isArray(profile.classes)?profile.classes:[];
    // Use the saved individual classAccess from schoolPermissions (the same
@@ -450,7 +452,7 @@ export default function App(){
   }catch(e){setAuthError(friendly(e));if(created){try{await signOut(auth);}catch(_){}}}
   finally{registrationInProgress.current=false;setChecking(false);setLoginLoading(false);}
  };
- const logout=async()=>{await signOut(auth);setUser(null);setProfile(null);setPassword('');setActive('Dashboard');};
+ const logout=async()=>{await signOut(auth);setUser(null);setProfile(null);setStudents([]);setStudentsLoading(false);setStudentError('');setPermissionDoc(null);setPermissionDocLoading(false);setPassword('');setActive('Dashboard');};
  useEffect(()=>{
   if(!user?.uid || !profile?.schoolId || !['teacher','parent','student'].includes(profile?.role)){
    setPermissionDoc(null);setPermissionDocLoading(false);return;
