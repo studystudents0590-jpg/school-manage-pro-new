@@ -43,6 +43,7 @@ export default function RolePermissionsModule({schoolId,profile,user,onBack}){
  const applyTemplate=()=>{const t=templates(mode==='role'?role:(selectedPerson?.role||'parent'));if(mode==='role')setData(v=>({...v,roles:{...v.roles,[role]:t}}));else updateSelectedUsers((old,person)=>({...old,...identityFor(person),permissions:templates(person.role)}));};
  const setAll=(value)=>{const next={};MODULES.forEach(m=>next[m.name]=Object.fromEntries(m.actions.map(a=>[a,value])));if(mode==='role')setData(v=>({...v,roles:{...v.roles,[role]:next}}));else updateSelectedUsers((old,person)=>({...old,...identityFor(person),permissions:next}));};
  const save=async()=>{
+  if(profile?.role!=='schooladmin'){setMessage('Only the School Admin can change permissions for this school.');return;}
   if(!schoolId){setMessage('Save failed: School ID is missing. Please reopen this page from your school account.');return;}
   if(mode==='user'&&!selectedUser){setMessage('Please select a user before saving permissions.');return;}
   setSaving(true);setMessage('Saving permissions…');
@@ -61,6 +62,7 @@ export default function RolePermissionsModule({schoolId,profile,user,onBack}){
    setMessage('Save failed: '+(e.code?e.code+' — ':'')+(e.message||String(e)));
   }finally{setSaving(false);}
  };
+ if(profile?.role!=='schooladmin')return <section style={card}>Only the School Admin can manage permissions for this school.</section>;
  if(loading)return <section style={card}>Loading permission settings…</section>;
  return <section style={{display:'grid',gap:14}}>
   <div style={{...card,display:'flex',justifyContent:'space-between',gap:12,alignItems:'center',flexWrap:'wrap'}}><div><h2 style={{margin:'0 0 5px'}}>🔐 Advanced Role & Permissions</h2><div style={{fontSize:13,color:'#64748b'}}>Manage access by role and by individual user. School data remains school-scoped.</div></div><button className="secondary" onClick={onBack}>← Back</button></div>
