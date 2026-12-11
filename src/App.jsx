@@ -279,26 +279,41 @@ export default function App(){
     setStudentError('School Admin has not granted View permission for student records.');
     return;
    }
-   const aliasesFor=value=>{
-    const aliases=classAliases(value);
-    return [...new Set([String(value??'').trim(),...aliases].filter(Boolean))];
-   };
-   const classNames=[...new Set(allowedClasses.flatMap(aliasesFor))];
+   // Query only the exact class labels saved on the Teacher profile.
+   // Expanding every class into legacy aliases can make Firestore evaluate
+   // extra queries that are not explicitly granted by the Rules. A single
+   // rejected alias previously caused Promise.all() to discard every valid
+   // class result and display zero students.
+   const classNames=[...new Set(allowedClasses.map(value=>String(value??'').trim()).filter(Boolean))];
    let cancelled=false;
    (async()=>{
     try{
-     const snapshots=await Promise.all(classNames.map(className=>getDocs(query(
+     const results=await Promise.allSettled(classNames.map(className=>getDocs(query(
       collection(db,'students'),
       where('schoolId','==',targetSchool),
       where('className','==',className)
      ))));
      const merged=new Map();
-     snapshots.forEach(snap=>snap.docs.forEach(d=>{
-      const row=d.data();
-      if(row.schoolId===targetSchool&&allowedClasses.some(c=>normalizeClassKey(c)===normalizeClassKey(row.className)))
-       merged.set(d.id,{id:d.id,...row});
-     }));
-     if(!cancelled){setStudents([...merged.values()]);setStudentsLoading(false);setStudentError('');}
+     const failures=[];
+     results.forEach((result,index)=>{
+      if(result.status==='rejected'){
+       failures.push({className:classNames[index],error:result.reason});
+       return;
+      }
+      result.value.docs.forEach(d=>{
+       const row=d.data();
+       if(row.schoolId===targetSchool&&allowedClasses.some(c=>normalizeClassKey(c)===normalizeClassKey(row.className)))
+        merged.set(d.id,{id:d.id,...row});
+      });
+     });
+     if(failures.length) console.warn('Some assigned teacher class queries were denied:',failures);
+     if(!cancelled){
+      setStudents([...merged.values()]);
+      setStudentsLoading(false);
+      setStudentError(failures.length&&!merged.size
+       ? 'Students data load failed for assigned classes: '+failures.map(x=>x.className).join(', ')+'. '+(failures[0].error?.message||'Firestore permission denied')+(failures[0].error?.code?' ('+failures[0].error.code+')':'')
+       : (failures.length?'Some assigned classes could not be loaded: '+failures.map(x=>x.className).join(', '):''));
+     }
     }catch(error){
      console.error('Teacher Firestore student queries failed:',error);
      if(!cancelled){
