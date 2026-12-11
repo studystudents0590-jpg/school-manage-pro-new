@@ -10,7 +10,6 @@ import {
   query, updateDoc, where, serverTimestamp, writeBatch
 } from 'firebase/firestore';
 import { auth, db, firebaseAppInstance } from './firebase';
-import { getFunctions, httpsCallable } from 'firebase/functions';
 import FinanceModule from './FinanceModule.jsx';
 import TeachersModule from './TeachersModule.jsx';
 import ClassesSectionsModule from './ClassesSectionsModule.jsx';
@@ -51,8 +50,6 @@ const primary={background:'#2457d6',color:'#fff',border:0,borderRadius:8,padding
 const secondary={background:'#eef2ff',color:'#1e40af',border:0,borderRadius:8,padding:'10px 13px',fontWeight:600,cursor:'pointer'};
 const danger={background:'#fee2e2',color:'#b91c1c',border:0,borderRadius:8,padding:'9px 12px',fontWeight:600,cursor:'pointer'};
 const APP_OWNER_UID='axjtzbtoMzXJlqHUdUgZykDYgSw2';
-const migrateTeacherLoginCall=httpsCallable(getFunctions(), 'migrateTeacherLogin');
-const getTeacherStudentsCall=httpsCallable(getFunctions(), 'getTeacherStudents');
 const normalizeParentPhone=value=>{let digits=String(value||'').replace(/\D/g,'');if(digits.length===10)digits='91'+digits;return digits;};
 const parentAuthEmail=value=>`parent${normalizeParentPhone(value)}@parents.schoolmanagerpro.app`;
 const schoolAdminAuthEmail=value=>`admin${normalizeParentPhone(value)}@admins.schoolmanagerpro.app`;
@@ -125,13 +122,9 @@ export default function App(){
     const teacherSnap=await withAuthTimeout(getDoc(doc(db,'teachers',p.teacherId)),'Verifying teacher record');
     if(!teacherSnap.exists()) throw new Error('Teacher record not found. Contact your School Admin.');
     let td=teacherSnap.data();
-    if(!td.teacherLoginEmail && current.emailVerified && (td.email||'').toLowerCase()===(current.email||'').toLowerCase() && td.teacherAuthUid===current.uid && isValidIndianMobile(td.phone)){
-     await withAuthTimeout(migrateTeacherLoginCall({}),'Migrating Teacher login to mobile number');
-     await withAuthTimeout(current.reload(),'Refreshing Teacher login');
-     await withAuthTimeout(current.getIdToken(true),'Refreshing Teacher security token');
-     const refreshedTeacher=await withAuthTimeout(getDoc(doc(db,'teachers',p.teacherId)),'Refreshing Teacher record');
-     if(refreshedTeacher.exists())td=refreshedTeacher.data();
-    }
+    // Do not call a Cloud Function during Teacher sign-in. Cloud Functions
+    // require the Firebase Blaze plan; the Spark/free plan must still allow a
+    // verified legacy-email Teacher account to sign in and read permitted data.
     const expectedTeacherLogin=(td.teacherLoginEmail||td.email||'').toLowerCase();
     const teacherIdentityValid=td.teacherLoginEmail ? expectedTeacherLogin===(current.email||'').toLowerCase() : current.emailVerified && expectedTeacherLogin===(current.email||'').toLowerCase();
     if(td.teacherAuthUid!==current.uid || td.status!=='Active' || !teacherIdentityValid) throw new Error('Teacher login is not active or no longer linked. Contact your School Admin.');
@@ -236,29 +229,85 @@ export default function App(){
   // Start every account/school load from a clean state. Never let records
   // cached by a previous School Admin session appear as Teacher results.
   setStudents([]);setStudentsLoading(true);setStudentError('');
-  if(isTeacher){
-   // Fetch teacher student rows through a callable that verifies the teacher,
-   // school, saved individual class grant and module permission on the server.
-   // This avoids Firestore query-rule evaluation failures on a fresh login;
-   // the callable returns only this teacher's explicitly granted classes.
+  if(profile.role==='teacher'){
+   // Spark-plan compatible Teacher loader: read only the explicitly granted
+   // classes through Firestore. No callable Cloud Function is required.
+   if(permissionDocLoading){setStudentsLoading(true);return;}
+   if(permissionDoc?.__loadError){
+    setStudents([]);setStudentsLoading(false);
+    setStudentError('Teacher permissions could not be loaded. Ask the School Admin to check the saved permissions.');
+    return;
+   }
+   const config=permissionDoc||{};
+   const currentUsers=config.users&&typeof config.users==='object'?config.users:{};
+   const legacyUsers=config.individualUsers&&typeof config.individualUsers==='object'?config.individualUsers:{};
+   const usableRecord=r=>!!r&&typeof r==='object'&&(!!r.permissions||Array.isArray(r.classAccess));
+   const directRecords=[currentUsers[user.uid],legacyUsers[user.uid],currentUsers[profile.teacherId],legacyUsers[profile.teacherId]];
+   let grant=directRecords.find(usableRecord)||null;
+   if(!grant){
+    grant=[...Object.values(currentUsers),...Object.values(legacyUsers)].find(r=>usableRecord(r)&&(
+     r.authUid===user.uid||r.uid===user.uid||r.teacherId===profile.teacherId
+    ))||null;
+   }
+   const assigned=Array.isArray(profile.classes)?profile.classes:[];
+   const savedClassAccess=Array.isArray(grant?.classAccess)?grant.classAccess:
+    (Array.isArray(profile.permissions?.classAccess)?profile.permissions.classAccess:[]);
+   const allowedClasses=assigned.filter(c=>savedClassAccess.some(v=>normalizeClassKey(v)===normalizeClassKey(c)));
+   if(!allowedClasses.length){
+    setStudents([]);setStudentsLoading(false);
+    setStudentError('No saved Class Access was found for this Teacher. School Admin must save the assigned class permission.');
+    return;
+   }
+   const individual=grant?.permissions||{};
+   const roles=config.roles||config.rolePermissions||{};
+   const rolePermissions=roles.teacher||roles.Teacher||{};
+   const legacy=profile.permissions||{};
+   const canView=(moduleName,action='View')=>{
+    const userModule=individual[moduleName]||{};
+    const roleModule=rolePermissions[moduleName]||{};
+    if(Object.prototype.hasOwnProperty.call(userModule,action))return userModule[action]===true;
+    if(Object.prototype.hasOwnProperty.call(roleModule,action))return roleModule[action]===true;
+    if(legacy[`${moduleName}: ${action}`]===true)return true;
+    return action==='View'&&legacy[moduleName]===true;
+   };
+   const hasStudentReadPermission=
+    canView('Students')||canView('Admission')||canView('Attendance')||
+    canView('Student Performance & Progress')||canView('Fee Status')||canView('Fee Collection')||
+    canView('Admission','Add');
+   if(!hasStudentReadPermission){
+    setStudents([]);setStudentsLoading(false);
+    setStudentError('School Admin has not granted View permission for student records.');
+    return;
+   }
+   const aliasesFor=value=>{
+    const aliases=classAliases(value);
+    return [...new Set([String(value??'').trim(),...aliases].filter(Boolean))];
+   };
+   const classNames=[...new Set(allowedClasses.flatMap(aliasesFor))];
    let cancelled=false;
-   setStudentsLoading(true);
-   setStudentError('');
    (async()=>{
     try{
-     const result=await withAuthTimeout(getTeacherStudentsCall({}), 'Loading permitted Teacher students', 20000);
-     const rows=Array.isArray(result?.data?.students)?result.data.students:[];
-     if(!cancelled){setStudents(rows);setStudentsLoading(false);setStudentError('');}
+     const snapshots=await Promise.all(classNames.map(className=>getDocs(query(
+      collection(db,'students'),
+      where('schoolId','==',targetSchool),
+      where('className','==',className)
+     ))));
+     const merged=new Map();
+     snapshots.forEach(snap=>snap.docs.forEach(d=>{
+      const row=d.data();
+      if(row.schoolId===targetSchool&&allowedClasses.some(c=>normalizeClassKey(c)===normalizeClassKey(row.className)))
+       merged.set(d.id,{id:d.id,...row});
+     }));
+     if(!cancelled){setStudents([...merged.values()]);setStudentsLoading(false);setStudentError('');}
     }catch(error){
-     console.error('Teacher student callable failed:',error);
+     console.error('Teacher Firestore student queries failed:',error);
      if(!cancelled){
       setStudents([]);setStudentsLoading(false);
-      const code=error?.code||error?.details?.code||'';
-      setStudentError('Teacher students could not be loaded: '+(error?.message||'Server permission check failed')+(code?' ('+code+')':''));
+      setStudentError('Students data load failed: '+(error?.message||'Firestore read failed')+(error?.code?' ('+error.code+')':''));
      }
     }
    })();
-   return ()=>{cancelled=true;};
+   return()=>{cancelled=true;};
   }
   const q=query(collection(db,'students'),where('schoolId','==',targetSchool));
   return onSnapshot(q,snap=>{setStudents(snap.docs.map(d=>({id:d.id,...d.data()})));setStudentsLoading(false);},e=>{setStudentError('Students data load failed: '+e.message);setStudentsLoading(false);});
