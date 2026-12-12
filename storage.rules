@@ -8,42 +8,164 @@ service firebase.storage {
     function schoolDoc(schoolId) {
       return firestore.get(/databases/(default)/documents/schools/$(schoolId));
     }
-    function activeSchoolUser(schoolId) {
+    function schoolIsActive(schoolId) {
+      return schoolDoc(schoolId).data.status == 'Active';
+    }
+    function schoolPermissionDoc(schoolId) {
+      return firestore.get(/databases/(default)/documents/schoolPermissions/$(schoolId));
+    }
+    function parentHomeworkView(schoolId) {
+      let configExists = firestore.exists(/databases/(default)/documents/schoolPermissions/$(schoolId));
+      let config = configExists ? schoolPermissionDoc(schoolId).data : {};
+      let users = config.get('users', config.get('individualUsers', {}));
+      let roles = config.get('roles', config.get('rolePermissions', {}));
+      let userRecord = users.get(request.auth.uid, {});
+      let userPermissions = userRecord.get('permissions', userRecord);
+      let rolePermissions = roles.get('parent', roles.get('Parent', {}));
+      let userModule = userPermissions.get('Homework', {});
+      let roleModule = rolePermissions.get('Homework', {});
       return signedIn()
+        && userDoc().data.role == 'parent'
         && userDoc().data.schoolId == schoolId
-        && userDoc().data.role in ['schooladmin', 'teacher']
-        && schoolDoc(schoolId).data.status == 'Active';
+        && schoolIsActive(schoolId)
+        && ( !configExists
+          ? true
+          : (userModule.keys().hasAny(['View'])
+              ? userModule.get('View', false) == true
+              : (userModule.keys().hasAny(['view'])
+                  ? userModule.get('view', false) == true
+                  : (roleModule.keys().hasAny(['View'])
+                      ? roleModule.get('View', false) == true
+                      : (roleModule.keys().hasAny(['view'])
+                          ? roleModule.get('view', false) == true
+                          : true)))));
     }
-    match /homework/{schoolId}/assignments/{fileName} {
-      allow read: if signedIn()
+    function teacherHomeworkView(schoolId, className) {
+      let teacherId = userDoc().data.get('teacherId', '');
+      let teacherPath = /databases/(default)/documents/teachers/$(teacherId);
+      let configPath = /databases/(default)/documents/schoolPermissions/$(schoolId);
+      let configExists = firestore.exists(configPath);
+      let config = configExists ? firestore.get(configPath).data : {};
+      let users = config.get('users', config.get('individualUsers', {}));
+      let roles = config.get('roles', config.get('rolePermissions', {}));
+      let userRecord = users.get(request.auth.uid, {});
+      let individualPermissions = userRecord.get('permissions', {});
+      let rolePermissions = roles.get('teacher', roles.get('Teacher', {}));
+      let individualModule = individualPermissions.get('Homework', {});
+      let roleModule = rolePermissions.get('Homework', {});
+      let hasIndividual = individualModule is map && individualModule.keys().hasAny(['View']);
+      let hasRole = roleModule is map && roleModule.keys().hasAny(['View']);
+      let allowed = hasIndividual
+        ? individualModule.get('View', false) == true
+        : (hasRole ? roleModule.get('View', false) == true : true);
+      let teacher = firestore.get(teacherPath).data;
+      let classAccess = userRecord.get('classAccess', teacher.get('classes', []));
+      return signedIn()
+        && userDoc().data.role == 'teacher'
         && userDoc().data.schoolId == schoolId
-        && userDoc().data.role in ['schooladmin', 'teacher']
-        && schoolDoc(schoolId).data.status == 'Active';
-      allow create, update: if activeSchoolUser(schoolId)
-        && request.resource.size <= 10 * 1024 * 1024
-        && request.resource.contentType.matches('(image/.*|application/pdf|text/.*|application/msword|application/vnd.openxmlformats-officedocument\\.wordprocessingml\\.document)');
-      allow delete: if activeSchoolUser(schoolId);
+        && userDoc().data.teacherId is string
+        && firestore.exists(teacherPath)
+        && teacher.teacherAuthUid == request.auth.uid
+        && teacher.status == 'Active'
+        && teacher.schoolId == schoolId
+        && schoolIsActive(schoolId)
+        && allowed
+        && className is string
+        && teacher.get('classes', []) is list
+        && classAccess is list
+        && className in teacher.get('classes', [])
+        && className in classAccess;
     }
-    // Parents may upload/read submissions only for active homework
-    // assignments explicitly addressed to their signed-in parent UID.
-    match /homework/{schoolId}/submissions/{assignmentId}/{fileName} {
-      function parentForAssignment() {
-        return signedIn()
-          && userDoc().data.role == 'parent'
+    function teacherHomeworkModuleView(schoolId) {
+      let teacherId = userDoc().data.get('teacherId', '');
+      let teacherPath = /databases/(default)/documents/teachers/$(teacherId);
+      let configPath = /databases/(default)/documents/schoolPermissions/$(schoolId);
+      let configExists = firestore.exists(configPath);
+      let config = configExists ? firestore.get(configPath).data : {};
+      let users = config.get('users', config.get('individualUsers', {}));
+      let roles = config.get('roles', config.get('rolePermissions', {}));
+      let userRecord = users.get(request.auth.uid, {});
+      let individualPermissions = userRecord.get('permissions', {});
+      let rolePermissions = roles.get('teacher', roles.get('Teacher', {}));
+      let individualModule = individualPermissions.get('Homework', {});
+      let roleModule = rolePermissions.get('Homework', {});
+      let hasIndividual = individualModule is map && individualModule.keys().hasAny(['View']);
+      let hasRole = roleModule is map && roleModule.keys().hasAny(['View']);
+      let allowed = hasIndividual
+        ? individualModule.get('View', false) == true
+        : (hasRole ? roleModule.get('View', false) == true : true);
+      return signedIn()
+        && userDoc().data.role == 'teacher'
+        && userDoc().data.schoolId == schoolId
+        && userDoc().data.teacherId is string
+        && firestore.exists(teacherPath)
+        && firestore.get(teacherPath).data.teacherAuthUid == request.auth.uid
+        && firestore.get(teacherPath).data.status == 'Active'
+        && firestore.get(teacherPath).data.schoolId == schoolId
+        && schoolIsActive(schoolId)
+        && allowed;
+    }
+    function activeSchoolAdmin(schoolId) {
+      return signedIn()
+        && userDoc().data.role == 'schooladmin'
+        && userDoc().data.schoolId == schoolId
+        && schoolIsActive(schoolId);
+    }
+    function activeSchoolStaff(schoolId) {
+      return activeSchoolAdmin(schoolId)
+        || (signedIn()
+          && userDoc().data.role == 'teacher'
           && userDoc().data.schoolId == schoolId
-          && schoolDoc(schoolId).data.status == 'Active'
-          && firestore.exists(/databases/(default)/documents/homeworkAssignments/$(assignmentId))
-          && firestore.get(/databases/(default)/documents/homeworkAssignments/$(assignmentId)).data.schoolId == schoolId
-          && firestore.get(/databases/(default)/documents/homeworkAssignments/$(assignmentId)).data.status == 'Active'
-          && firestore.get(/databases/(default)/documents/homeworkAssignments/$(assignmentId)).data.parentUids is list
-          && request.auth.uid in firestore.get(/databases/(default)/documents/homeworkAssignments/$(assignmentId)).data.parentUids;
-      }
-      allow read: if parentForAssignment() || activeSchoolUser(schoolId);
-      allow create, update: if parentForAssignment()
-        && request.resource.size <= 10 * 1024 * 1024
+          && schoolIsActive(schoolId));
+    }
+    function validHomeworkFile() {
+      return request.resource.size <= 10 * 1024 * 1024
         && request.resource.contentType.matches('(image/.*|application/pdf|text/.*|application/msword|application/vnd.openxmlformats-officedocument\\.wordprocessingml\\.document)');
+    }
+
+    // Assignment files: school staff can upload/manage. Parents can read only
+    // when their Homework module is enabled and the school is active.
+    // The current app stores assignment files under timestamped filenames,
+    // not assignment IDs; per-assignment class validation is therefore not
+    // possible for this legacy path without changing the app's upload path.
+    match /homework/{schoolId}/assignments/{fileName} {
+      allow read: if activeSchoolAdmin(schoolId)
+        || parentHomeworkView(schoolId)
+        || teacherHomeworkModuleView(schoolId);
+      allow create, update: if activeSchoolAdmin(schoolId)
+        || (activeSchoolStaff(schoolId) && validHomeworkFile());
+      allow delete: if activeSchoolAdmin(schoolId);
+    }
+
+    // Submission paths include the assignment ID, so parent and teacher
+    // access can be checked against the actual assignment record.
+    match /homework/{schoolId}/submissions/{assignmentId}/{fileName} {
+      function assignmentExists() {
+        return firestore.exists(/databases/(default)/documents/homeworkAssignments/$(assignmentId));
+      }
+      function assignmentData() {
+        return firestore.get(/databases/(default)/documents/homeworkAssignments/$(assignmentId)).data;
+      }
+      function parentForAssignment() {
+        return parentHomeworkView(schoolId)
+          && assignmentExists()
+          && assignmentData().schoolId == schoolId
+          && assignmentData().status == 'Active'
+          && assignmentData().parentUids is list
+          && request.auth.uid in assignmentData().parentUids;
+      }
+      function teacherForAssignment() {
+        return assignmentExists()
+          && assignmentData().schoolId == schoolId
+          && teacherHomeworkView(schoolId, assignmentData().className);
+      }
+      allow read: if activeSchoolAdmin(schoolId)
+        || parentForAssignment()
+        || teacherForAssignment();
+      allow create, update: if parentForAssignment() && validHomeworkFile();
       allow delete: if false;
     }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }
