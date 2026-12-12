@@ -42,7 +42,7 @@ const groups = [
  {title:'Communication',icon:'📢',items:[['Parent Portal','👨‍👩‍👧'],['Student Portal','🎒'],['Notices','📣'],['SMS & Notifications','✉️'],['Online Messages','💬'],['Homework Updates','📘']]},
  {title:'Other Services',icon:'🧰',items:[['Certificates','📜'],['ID Cards','🪪'],['Library','📚'],['Transport','🚌'],['Inventory','📦'],['Staff Payroll','💵'],['Backup & Security','🛡️'],['Reports & Analytics','📊']]}
 ];
-const getPermissionUsers=config=>({...(config?.individualUsers&&typeof config.individualUsers==='object'?config.individualUsers:{}),...(config?.users&&typeof config.users==='object'?config.users:{})});
+const getPermissionUsers=config=>({...((config?.users&&typeof config.users==='object')?config.users:{})});
 const blankStudent={name:'',parentLoginPassword:'',admissionNo:'',penNumber:'',aadhaarLast4:'',admissionDate:'',fatherName:'',motherName:'',className:'',section:'',dob:'',gender:'',phone:'',whatsapp:'',address:'',email:'',academicYear:'2026-27',admissionType:'New Admission',admissionFee:'3000',renewalFee:'2000',admissionFeeStatus:'Pending',examFee:'0',examFeeStatus:'Pending',monthlySchoolFee:'',transportOpted:'No',vanRoute:'',vanStartDate:'',monthlyVanFee:'0',otherFeeName:'',otherFeeAmount:'0'};
 const inputStyle={width:'100%',padding:11,border:'1px solid #cbd5e1',borderRadius:8,boxSizing:'border-box',fontSize:14,background:'#fff'};
 const labelStyle={display:'block',fontWeight:600,fontSize:13,color:'#334155',marginBottom:6};
@@ -105,6 +105,7 @@ export default function App(){
  const [profileEdit,setProfileEdit]=useState({name:'',city:'',phone:'',adminName:''});
  const [profileRequests,setProfileRequests]=useState([]),[myProfileRequests,setMyProfileRequests]=useState([]);
  const [permissionDoc,setPermissionDoc]=useState(null),[permissionDocLoading,setPermissionDocLoading]=useState(false);
+ const [permissionFocusUid,setPermissionFocusUid]=useState('');
  const [linkedChildrenCount,setLinkedChildrenCount]=useState(null);
  const [profileRequestBusy,setProfileRequestBusy]=useState(false);
 
@@ -240,21 +241,13 @@ export default function App(){
    }
    const config=permissionDoc||{};
    const currentUsers=config.users&&typeof config.users==='object'?config.users:{};
-   const legacyUsers=config.individualUsers&&typeof config.individualUsers==='object'?config.individualUsers:{};
    const usableRecord=r=>!!r&&typeof r==='object'&&(!!r.permissions||Array.isArray(r.classAccess));
-   const directRecords=[currentUsers[user.uid],legacyUsers[user.uid],currentUsers[profile.teacherId],legacyUsers[profile.teacherId]];
-   let grant=directRecords.find(usableRecord)||null;
-   if(!grant){
-    grant=[...Object.values(currentUsers),...Object.values(legacyUsers)].find(r=>usableRecord(r)&&(
-     r.authUid===user.uid||r.uid===user.uid||r.teacherId===profile.teacherId
-    ))||null;
-   }
+   let grant=usableRecord(currentUsers[user.uid])?currentUsers[user.uid]:null;
    const assigned=Array.isArray(profile.classes)?profile.classes:[];
    // Match Firestore Rules: when no individual/legacy classAccess override is
    // saved, the teacher's own assigned classes are the default allowed scope.
    // An explicitly saved empty array remains an intentional deny-all setting.
-   const savedClassAccess=Array.isArray(grant?.classAccess)?grant.classAccess:
-    (Array.isArray(profile.permissions?.classAccess)?profile.permissions.classAccess:assigned);
+   const savedClassAccess=Array.isArray(grant?.classAccess)?grant.classAccess:assigned;
    const allowedClasses=assigned.filter(c=>savedClassAccess.some(v=>normalizeClassKey(v)===normalizeClassKey(c)));
    if(!allowedClasses.length){
     setStudents([]);setStudentsLoading(false);
@@ -270,8 +263,7 @@ export default function App(){
     const roleModule=rolePermissions[moduleName]||{};
     if(Object.prototype.hasOwnProperty.call(userModule,action))return userModule[action]===true;
     if(Object.prototype.hasOwnProperty.call(roleModule,action))return roleModule[action]===true;
-    if(legacy[`${moduleName}: ${action}`]===true)return true;
-    return action==='View'&&legacy[moduleName]===true;
+    return action==='View'&&['Dashboard','Students','Attendance','Results & Report Cards','Homework','Timetable','Teacher Attendance','Subjects & Syllabus','Student Performance & Progress','Admission'].includes(moduleName);
    };
    const hasStudentReadPermission=
     canView('Students')||canView('Admission')||canView('Attendance')||
@@ -362,7 +354,7 @@ export default function App(){
    const userRecord=users[user?.uid]||Object.values(users).find(record=>record&&record.permissions&&(
     (profile?.teacherId&&record.teacherId===profile.teacherId)||record.authUid===user?.uid||record.uid===user?.uid
    ));
-   const savedAccess=Array.isArray(userRecord?.classAccess)?userRecord.classAccess:(Array.isArray(profile?.permissions?.classAccess)?profile.permissions.classAccess:(Array.isArray(profile?.classes)?profile.classes:[]));
+   const savedAccess=Array.isArray(userRecord?.classAccess)?userRecord.classAccess:(Array.isArray(profile?.classes)?profile.classes:[]);
    const assigned=Array.isArray(profile?.classes)?profile.classes:[];
    const allowed=assigned.filter(name=>savedAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(name)));
    const roleModules=config.roles?.teacher||config.rolePermissions?.teacher||config.roles?.Teacher||config.rolePermissions?.Teacher||{};
@@ -488,7 +480,7 @@ export default function App(){
  },[profile?.role,profile?.schoolId,user?.uid]);
  const isSuper=profile?.role==='superadmin';
  const isTeacher=profile?.role==='teacher';
- const teacherPermissions=profile?.permissions||{};
+ const teacherPermissions={}; // Permissions are centrally managed in schoolPermissions only.
  useEffect(()=>{if(profile?.role!=='teacher'||!profile?.teacherId||!user?.uid)return;const stop=onSnapshot(doc(db,'teachers',profile.teacherId),snap=>{if(!snap.exists())return;const td=snap.data();if(td.teacherAuthUid!==user.uid)return;setProfile(current=>current?.role==='teacher'?({...current,...td,role:'teacher',teacherId:profile.teacherId,schoolId:td.schoolId}):current);},err=>console.warn('Teacher permissions refresh failed:',err));return()=>stop();},[profile?.role,profile?.teacherId,user?.uid]);
  // Resolve individual teacher permissions by Auth UID first, then by the linked
  // teacher record ID. This handles older duplicate user records safely.
@@ -496,10 +488,9 @@ export default function App(){
   if(!records||typeof records!=='object')return null;
   const hasUsableRecord=record=>!!record&&(!!record.permissions||Array.isArray(record.classAccess));
   const current=permissionDoc?.users&&typeof permissionDoc.users==='object'?permissionDoc.users:{};
-  const legacy=permissionDoc?.individualUsers&&typeof permissionDoc.individualUsers==='object'?permissionDoc.individualUsers:{};
-  const direct=[user?.uid?current[user.uid]:null,user?.uid?legacy[user.uid]:null].find(hasUsableRecord);
+  const direct=[user?.uid?current[user.uid]:null].find(hasUsableRecord);
   if(direct)return direct;
-  return [...Object.values(current),...Object.values(legacy)].find(record=>hasUsableRecord(record)&&(
+  return Object.values(current).find(record=>hasUsableRecord(record)&&(
    (profile?.teacherId&&record.teacherId===profile.teacherId)||
    (user?.uid&&(record.authUid===user.uid||record.uid===user.uid))
   ))||null;
@@ -508,8 +499,8 @@ export default function App(){
  const teacherUserPermission=teacherUserRecord?.permissions||{};
  const teacherRolePermission=permissionDoc?.roles?.teacher||permissionDoc?.rolePermissions?.teacher||permissionDoc?.roles?.Teacher||permissionDoc?.rolePermissions?.Teacher||{};
  const teacherClassOverride=teacherUserRecord?.classAccess;
- const teacherCanAction=(moduleName,action,className='')=>{if(!isTeacher)return true;const p=teacherPermissions;const key=`${moduleName}: ${action}`;const userEntry=teacherUserPermission?.[moduleName];const roleEntry=teacherRolePermission?.[moduleName];let allowed;if(userEntry&&Object.prototype.hasOwnProperty.call(userEntry,action))allowed=userEntry[action]===true;else if(roleEntry&&Object.prototype.hasOwnProperty.call(roleEntry,action))allowed=roleEntry[action]===true;else if(Object.prototype.hasOwnProperty.call(p,key))allowed=p[key]===true;else allowed=action==='View'?p[moduleName]===true:(moduleName==='Admission'&&(action==='Add'||action==='Edit')?p.Admission===true:false);const assigned=Array.isArray(profile?.classes)?profile.classes:[];const configured=Array.isArray(teacherClassOverride)?teacherClassOverride:(Array.isArray(p.classAccess)?p.classAccess:assigned);const classAccess=assigned.filter(c=>configured.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));return allowed&&(!className||classAccess.includes(className));};
- const teacherAllowedClasses=(()=>{const assigned=Array.isArray(profile?.classes)?profile.classes:[];const configured=Array.isArray(teacherClassOverride)?teacherClassOverride:(Array.isArray(teacherPermissions.classAccess)?teacherPermissions.classAccess:assigned);return assigned.filter(c=>configured.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));})();
+ const teacherCanAction=(moduleName,action,className='')=>{if(!isTeacher)return true;const p=teacherPermissions;const key=`${moduleName}: ${action}`;const userEntry=teacherUserPermission?.[moduleName];const roleEntry=teacherRolePermission?.[moduleName];let allowed;if(userEntry&&Object.prototype.hasOwnProperty.call(userEntry,action))allowed=userEntry[action]===true;else if(roleEntry&&Object.prototype.hasOwnProperty.call(roleEntry,action))allowed=roleEntry[action]===true;else allowed=action==='View'&&['Dashboard','Students','Attendance','Results & Report Cards','Homework','Timetable','Teacher Attendance','Subjects & Syllabus','Student Performance & Progress','Admission'].includes(moduleName);const assigned=Array.isArray(profile?.classes)?profile.classes:[];const configured=Array.isArray(teacherClassOverride)?teacherClassOverride:assigned;const classAccess=assigned.filter(c=>configured.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));return allowed&&(!className||classAccess.includes(className));};
+ const teacherAllowedClasses=(()=>{const assigned=Array.isArray(profile?.classes)?profile.classes:[];const configured=Array.isArray(teacherClassOverride)?teacherClassOverride:assigned;return assigned.filter(c=>configured.some(value=>normalizeClassKey(value)===normalizeClassKey(c)));})();
  const teacherFinancePermissions=(()=>{const out={...teacherPermissions,classAccess:teacherAllowedClasses};const actions=['View','Add','Edit','Delete','Approve','Publish','Copy','Print','PDF','Export','Page Setup'];['Fee Status','Fee Collection','Fee Structure','Fee Dues','Student Ledger','Fee Receipts','Discount & Scholarship','Expenses','Financial Reports'].forEach(moduleName=>{actions.forEach(action=>{out[`${moduleName}: ${action}`]=teacherCanAction(moduleName,action);});});return out;})();
  const isAppOwner=isSuper&&user?.uid===APP_OWNER_UID;
  const canViewModule=(moduleName)=>isTeacher?teacherCanAction(moduleName,'View'):canAccessModule({role:profile?.role,moduleName,permissionDoc,uid:user?.uid,legacyTeacherPermissions:teacherPermissions});
@@ -681,7 +672,7 @@ export default function App(){
   </aside>
   <main className="main"><header className="top"><button className="mobile-menu-toggle" type="button" onClick={()=>setMobileNavOpen(v=>!v)} aria-label="Toggle navigation">☰</button><div><b>{active}</b><small>{isSuper?'Super Admin':isTeacher?`${profile?.displayName||'Teacher'} · ${profile?.schoolName||''}`:mySchool?.name||profile?.schoolName||'School Admin'} · School Manager Pro</small></div><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>{active!=='Dashboard'&&<><button className="secondary" type="button" onClick={goBack}>← Back</button><button className="secondary" type="button" onClick={()=>setActive('Dashboard')}>⌂ Dashboard</button></>}{isSuper&&<select value={school} onChange={e=>setSchool(e.target.value)}><option>All Schools</option>{schools.filter(s=>!s.legacy&&!['On Hold','Archived','Deleted'].includes(s.status)).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select>}<button className="secondary" onClick={logout}>Logout</button></div></header>
    <div className="content">
-    {active==='Roles & Permissions'&&profile?.role==='schooladmin' ? <RolePermissionsModule key={'role-permissions-'+(profile?.schoolId||'')} schoolId={profile?.schoolId||''} profile={profile} user={user} onBack={goBack}/> : active==='Dashboard'?<>
+    {active==='Roles & Permissions'&&profile?.role==='schooladmin' ? <RolePermissionsModule key={'role-permissions-'+(profile?.schoolId||'')} schoolId={profile?.schoolId||''} profile={profile} user={user} initialUserId={permissionFocusUid} onBack={()=>{setPermissionFocusUid('');goBack();}}/> : active==='Dashboard'?<>
       <section className="dash-welcome">
        <div className="dash-welcome-copy">
         <span className="eyebrow">{isSuper?'SUPER ADMIN WORKSPACE':isTeacher?'TEACHER WORKSPACE':isParent?'PARENT WORKSPACE':'SCHOOL ADMIN WORKSPACE'}</span>
@@ -719,7 +710,7 @@ export default function App(){
     {(active==='Parent Portal'||active==='Admit Cards')&&(canViewModule('Parent Portal')||canViewModule('Admit Cards'))&&<ParentPortal profile={profile} schoolId={profile?.schoolId} isAdmin={profile?.role==='schooladmin'||profile?.role==='superadmin'} students={activeStudents} permissionDoc={permissionDoc} uid={user?.uid} onBack={goBack}/> }
     {active==='Homework'&&canViewModule('Homework')&&<HomeworkModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} students={activeStudents} isTeacher={isTeacher} isParent={isParent} uid={user?.uid||auth.currentUser?.uid||''} onBack={goBack}/> }
     {active==='Classes & Sections'&&canViewModule('Classes & Sections')&&(!isTeacher||teacherCanAction('Classes & Sections','View'))&&<ClassesSectionsModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} isTeacher={isTeacher} students={activeStudents} onBack={goBack}/> }
-    {active==='Teachers & Staff'&&canViewModule('Teachers & Staff')&&!isTeacher&&<TeachersModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} onBack={goBack}/> }
+    {active==='Teachers & Staff'&&canViewModule('Teachers & Staff')&&!isTeacher&&<TeachersModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} onBack={goBack} onOpenPermissions={(teacher)=>{setPermissionFocusUid(teacher?.teacherAuthUid||'');setActive('Roles & Permissions');}}/> }
     {active==='Teacher Attendance'&&canViewModule('Teacher Attendance')&&(!isTeacher||teacherCanAction('Teacher Attendance','View'))&&!isParent&&<TeacherAttendanceModule schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} isTeacher={isTeacher} onBack={goBack}/> }
     {(active==='Examinations'||active==='Results & Report Cards')&&canViewModule(active)&&(!isTeacher||teacherCanAction(active,'View'))&&!isParent&&<ResultsReportCardsModule key={active} schoolId={isSuper?(school==='All Schools'?'':school):profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} students={students} isTeacher={isTeacher} onBack={goBack}/> }
     {active==='Student Performance & Progress'&&canViewModule('Student Performance & Progress')&&(!isTeacher||!!teacherPermissions['Student Performance & Progress'])&&!isParent&&(!isSuper||school!=='All Schools')&&<StudentPerformanceModule schoolId={isSuper?school:profile?.schoolId} schoolName={isSuper?(schools.find(s=>s.id===school)?.name||''):(profile?.schoolName||mySchool?.name||'')} profile={profile} students={activeStudents} isTeacher={isTeacher} onBack={goBack}/> }
