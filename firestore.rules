@@ -1,4 +1,4 @@
-﻿rules_version = '2';
+rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
@@ -1359,6 +1359,113 @@ service cloud.firestore {
           ]));
       allow delete: if isSuperAdmin();
     }
+
+    // ACADEMIC TEACHING PLANS — school-scoped; teachers need the
+    // Student Performance & Progress permission and an assigned subject.
+    match /academicTeachingPlans/{planId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || (teacherIsLinkedAndActive()
+          && resource.data.schoolId == userDoc().data.schoolId
+          && teacherConfiguredPermission('Student Performance & Progress', 'View') == true);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.sessionId is string
+          && request.resource.data.className is string
+          && request.resource.data.subjectId is string)
+        || (teacherCanUsePerformanceSubject(request.resource.data)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.teacherId == userDoc().data.teacherId
+          && request.resource.data.sessionId is string);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.sessionId == resource.data.sessionId
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.subjectId == resource.data.subjectId);
+      allow delete: if isSuperAdmin() || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+
+    // ACADEMIC TESTS — teachers may create tests for assigned subjects and
+    // enter marks without changing the school/class/subject identity.
+    match /academicTests/{testId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || (teacherIsLinkedAndActive()
+          && resource.data.schoolId == userDoc().data.schoolId
+          && teacherConfiguredPermission('Student Performance & Progress', 'View') == true);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.sessionId is string
+          && request.resource.data.className is string
+          && request.resource.data.subjectId is string)
+        || (teacherCanUsePerformanceSubject(request.resource.data)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.teacherId == userDoc().data.teacherId
+          && request.resource.data.sessionId is string
+          && request.resource.data.title is string);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.sessionId == resource.data.sessionId
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.subjectId == resource.data.subjectId)
+        || (teacherCanUsePerformanceSubject(resource.data)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.sessionId == resource.data.sessionId
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.subjectId == resource.data.subjectId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'marks', 'questionScores', 'studentNames', 'marksUpdatedAt', 'marksUpdatedBy'
+          ])
+          && request.resource.data.marksUpdatedBy == request.auth.uid
+          && request.resource.data.marksUpdatedAt is timestamp);
+      allow delete: if isSuperAdmin() || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+
+    // TEACHER ATTENDANCE — managed only by the School Admin of that school.
+    match /teacherAttendance/{attendanceId} {
+      allow read: if isSuperAdmin() || belongsToMyActiveSchool(resource.data.schoolId);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.teacherId is string
+          && request.resource.data.date is string
+          && request.resource.data.status in ['Present', 'Absent', 'Leave', 'Half Day']
+          && request.resource.data.markedBy == request.auth.uid);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.teacherId == resource.data.teacherId
+          && request.resource.data.date == resource.data.date
+          && request.resource.data.status in ['Present', 'Absent', 'Leave', 'Half Day']
+          && request.resource.data.markedBy == request.auth.uid);
+      allow delete: if isSuperAdmin() || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+
+    // EXPENSE AUDIT — append-only history; only the owning School Admin writes.
+    match /schoolExpenseAudit/{auditId} {
+      allow read: if isSuperAdmin() || belongsToMyActiveSchool(resource.data.schoolId);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.expenseId is string
+          && request.resource.data.action in ['EDIT', 'CANCEL']
+          && request.resource.data.reason is string
+          && request.resource.data.reason.size() > 0);
+      allow update, delete: if false;
+    }
+
+    // STUDENT TRANSFER HISTORY — retained for audit; School Admin only.
+    match /studentTransferRecords/{recordId} {
+      allow read: if isSuperAdmin() || belongsToMyActiveSchool(resource.data.schoolId);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.studentId is string
+          && request.resource.data.leavingDate is string
+          && request.resource.data.status == 'Transferred'
+          && request.resource.data.createdBy == request.auth.uid);
+      allow update, delete: if false;
+    }
+
     // Existing Super Admin fallback — preserved.
     match /{collection}/{document=**} {
       allow read, write: if isSuperAdmin() && collection != 'schools';
