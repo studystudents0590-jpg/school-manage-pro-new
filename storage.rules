@@ -1,0 +1,31 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function userDoc() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid));
+    }
+    function schoolDoc(schoolId) {
+      return firestore.get(/databases/(default)/documents/schools/$(schoolId));
+    }
+    function activeSchoolUser(schoolId) {
+      return signedIn()
+        && userDoc().data.schoolId == schoolId
+        && userDoc().data.role in ['schooladmin', 'teacher']
+        && schoolDoc(schoolId).data.status == 'Active';
+    }
+    match /homework/{schoolId}/assignments/{fileName} {
+      allow read: if signedIn()
+        && userDoc().data.schoolId == schoolId
+        && userDoc().data.role in ['schooladmin', 'teacher']
+        && schoolDoc(schoolId).data.status == 'Active';
+      allow create, update: if activeSchoolUser(schoolId)
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches('(image/.*|application/pdf|text/.*|application/msword|application/vnd.openxmlformats-officedocument\\.wordprocessingml\\.document)');
+      allow delete: if activeSchoolUser(schoolId);
+    }
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
