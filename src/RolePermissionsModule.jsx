@@ -23,7 +23,7 @@ const templates = role => {
  return v;
 };
 const card={border:'1px solid #e2e8f0',borderRadius:12,padding:14,background:'#fff'};
-export default function RolePermissionsModule({schoolId,profile,user,onBack}){
+export default function RolePermissionsModule({schoolId,profile,user,onBack,initialUserId=''}){
  const [data,setData]=useState({roles:{},users:{}}),[people,setPeople]=useState([]),[role,setRole]=useState('parent'),[selectedUserIds,setSelectedUserIds]=useState(()=>{try{return JSON.parse(localStorage.getItem(`smp-permission-users-${schoolId}`)||'[]')}catch{return []}}),[mode,setMode]=useState('role'),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[message,setMessage]=useState(''),[audit,setAudit]=useState([]),[search,setSearch]=useState('');
  const selectedUser=selectedUserIds[0]||'';
  useEffect(()=>{try{localStorage.setItem(`smp-permission-users-${schoolId}`,JSON.stringify(selectedUserIds));}catch{}},[schoolId,selectedUserIds]);
@@ -32,9 +32,11 @@ export default function RolePermissionsModule({schoolId,profile,user,onBack}){
   setLoading(true);setMessage('');setData({roles:{},users:{}});setPeople([]);setAudit([]);
   if(!schoolId){setLoading(false);setMessage('School ID is missing. Reopen this panel from your School Admin account.');return()=>{live=false;};}
   (async()=>{
+   let loadedPermissionConfig={};
    try{
     const permissionSnap=await getDoc(doc(db,'schoolPermissions',schoolId));
-    if(live&&permissionSnap.exists())setData({...{roles:{},users:{}},...permissionSnap.data()});
+    loadedPermissionConfig=permissionSnap.exists()?permissionSnap.data():{};
+    if(live)setData({...{roles:{},users:{}},...loadedPermissionConfig});
    }catch(e){if(live)setMessage('Permission settings could not be read: '+(e.code||e.message||e));}
    try{
     const [u,t]=await Promise.all([
@@ -47,7 +49,24 @@ export default function RolePermissionsModule({schoolId,profile,user,onBack}){
      const raw=u.docs.map(d=>{const userRecord={id:d.id,...d.data()};const teacherRecord=userRecord.role==='teacher'&&userRecord.teacherId?teacherRecords.get(userRecord.teacherId):null;return teacherRecord?{...userRecord,classes:Array.isArray(teacherRecord.classes)?teacherRecord.classes:(userRecord.classes||[]),assignedClasses:Array.isArray(teacherRecord.classes)?teacherRecord.classes:(userRecord.assignedClasses||[])}:userRecord;}).filter(x=>x.role!=='schooladmin');
      const deduped=[];const seenTeachers=new Set();
      for(const person of raw){if(person.role==='teacher'&&person.teacherId){if(seenTeachers.has(person.teacherId))continue;const authUid=teacherAuthById.get(person.teacherId);if(authUid&&raw.some(x=>x.id===authUid&&x.teacherId===person.teacherId)){if(person.id!==authUid)continue;}else if(raw.some(x=>x.id!==person.id&&x.teacherId===person.teacherId&&!!x.phone)&&!person.phone){continue;}seenTeachers.add(person.teacherId);}deduped.push(person);}
-     setPeople(deduped);setSelectedUserIds(prev=>prev.filter(id=>deduped.some(p=>p.id===id)));
+     setPeople(deduped);setSelectedUserIds(prev=>initialUserId&&deduped.some(p=>p.id===initialUserId)?[initialUserId]:prev.filter(id=>deduped.some(p=>p.id===id)));if(initialUserId&&deduped.some(p=>p.id===initialUserId))setMode('user');
+     // One-time, non-destructive migration: copy legacy teacher permissions into
+     // the central schoolPermissions.users[Auth UID] record. Never delete the old data.
+     const legacyConfig=loadedPermissionConfig;
+     const migratedUsers={...(legacyConfig.users||{})};let changed=false;
+     for(const td of t.docs){const teacher={id:td.id,...td.data()};const uid=teacher.teacherAuthUid;if(!uid)continue;
+      const linkedUser=deduped.find(x=>x.id===uid&&x.role==='teacher');if(!linkedUser)continue;
+      const oldUserMap=legacyConfig.individualUsers&&typeof legacyConfig.individualUsers==='object'?legacyConfig.individualUsers:{};
+      const existing=migratedUsers[uid]||oldUserMap[uid]||oldUserMap[teacher.id]||legacyConfig.users?.[teacher.id]||{};
+      const legacy=teacher.permissions&&typeof teacher.permissions==='object'?teacher.permissions:{};
+      const converted={...(existing.permissions||{})};
+      Object.entries(legacy).forEach(([key,value])=>{if(key==='classAccess')return;const split=key.match(/^(.+):\s*(View|Add|Edit|Delete|Approve|Publish|Copy|Print|PDF|Export|Page Setup)$/);if(split){converted[split[1]]={...(converted[split[1]]||{}),[split[2]]:value===true};}else if(value&&typeof value==='object'&&!Array.isArray(value)){converted[key]={...(converted[key]||{}),...value};}else if(typeof value==='boolean'){converted[key]={...(converted[key]||{}),View:value};}});
+      const next={...existing,role:'teacher',teacherId:linkedUser.teacherId||'',authUid:uid,displayName:linkedUser.displayName||linkedUser.name||'',phone:linkedUser.phone||'',permissions:Object.keys(converted).length?converted:(Object.keys(existing.permissions||{}).length?existing.permissions:templates('teacher')),classAccess:Array.isArray(existing.classAccess)?existing.classAccess:(Array.isArray(legacy.classAccess)?legacy.classAccess:(teacher.classes||[]))};
+      if(!migratedUsers[uid]||!migratedUsers[uid].permissions||!Array.isArray(migratedUsers[uid].classAccess)){migratedUsers[uid]=next;changed=true;}
+     }
+     const roleMap={...(legacyConfig.roles||{})};if(!roleMap.teacher){roleMap.teacher=legacyConfig.rolePermissions?.teacher||templates('teacher');changed=true;}
+     if(changed){const nextConfig={...legacyConfig,schoolId,users:migratedUsers,roles:roleMap,updatedAt:serverTimestamp(),updatedBy:user?.uid||''};await setDoc(doc(db,'schoolPermissions',schoolId),nextConfig,{merge:true});setData({...{roles:{},users:{}},...nextConfig});} 
+
     }
    }catch(e){if(live)setMessage(prev=>(prev?prev+' · ':'')+'User list could not be loaded: '+(e.code||e.message||e));}
    try{
@@ -57,7 +76,7 @@ export default function RolePermissionsModule({schoolId,profile,user,onBack}){
    if(live)setLoading(false);
   })();
   return()=>{live=false;};
- },[schoolId]);
+ },[schoolId,initialUserId]);
  const current=mode==='role'?(data.roles?.[role]||templates(role)):(data.users?.[selectedUser]?.permissions||templates(people.find(p=>p.id===selectedUser)?.role||'parent'));
  const filteredPeople=useMemo(()=>people.filter(p=>(p.displayName||p.name||p.email||p.phone||'').toLowerCase().includes(search.toLowerCase())),[people,search]);
  const selectedPerson=people.find(p=>p.id===selectedUser);
@@ -66,7 +85,7 @@ export default function RolePermissionsModule({schoolId,profile,user,onBack}){
  const updateSelectedUsers=(updater)=>setData(prev=>{const users={...prev.users};selectedPeople.forEach(person=>{users[person.id]=updater(users[person.id]||{},person);});return {...prev,users};});
  const toggleSelectedUser=(id,checked)=>setSelectedUserIds(prev=>checked?[...new Set([...prev,id])]:prev.filter(x=>x!==id));
  const setPermission=(module,action,value)=>{const next={...current,[module]:{...(current[module]||{}),[action]:value}};if(mode==='role')setData(prev=>({...prev,roles:{...prev.roles,[role]:next}}));else updateSelectedUsers((old,person)=>({...old,...identityFor(person),permissions:{...(old.permissions||templates(person.role)),[module]:{...((old.permissions||templates(person.role))[module]||{}),[action]:value}}}));};
- const classAccessFor=(person)=>data.users?.[person.id]?.classAccess || [];
+ const classAccessFor=(person)=>Array.isArray(data.users?.[person.id]?.classAccess)?data.users[person.id].classAccess:(person.classes||person.assignedClasses||[]);
  const setClassAccessFor=(person,value)=>setData(prev=>({...prev,users:{...prev.users,[person.id]:{...(prev.users?.[person.id]||{}),...identityFor(person),classAccess:value.filter(c=>(person.classes||person.assignedClasses||[]).some(a=>normalizeClassKey(a)===normalizeClassKey(c)))}}}));
  const toggleClassFor=(person,className,checked)=>{const currentAccess=classAccessFor(person);setClassAccessFor(person,checked?[...new Set([...currentAccess.filter(c=>normalizeClassKey(c)!==normalizeClassKey(className)),className])]:currentAccess.filter(c=>normalizeClassKey(c)!==normalizeClassKey(className)));};
  const setVerticalAction=(action,value)=>{const next={...current};MODULES.forEach(m=>{next[m.name]={...(next[m.name]||{}),[action]:value};});if(mode==='role')setData(v=>({...v,roles:{...v.roles,[role]:next}}));else updateSelectedUsers((old,person)=>{const permissions={...(old.permissions||templates(person.role))};MODULES.forEach(m=>{permissions[m.name]={...(permissions[m.name]||{}),[action]:value};});return {...old,...identityFor(person),permissions};});};
@@ -95,7 +114,7 @@ export default function RolePermissionsModule({schoolId,profile,user,onBack}){
  if(profile?.role!=='schooladmin')return <section style={card}>Only the School Admin can manage permissions for this school.</section>;
  if(loading)return <section style={card}>Loading permission settings…</section>;
  return <section style={{display:'grid',gap:14}}>
-  <div style={{...card,display:'flex',justifyContent:'space-between',gap:12,alignItems:'center',flexWrap:'wrap'}}><div><h2 style={{margin:'0 0 5px'}}>🔐 Advanced Role & Permissions</h2><div style={{fontSize:13,color:'#64748b'}}>Manage access by role and by individual user. School data remains school-scoped.</div></div><button className="secondary" onClick={onBack}>← Back</button></div>
+  <div style={{...card,display:'flex',justifyContent:'space-between',gap:12,alignItems:'center',flexWrap:'wrap'}}><div><h2 style={{margin:'0 0 5px'}}>🔐 Advanced Role & Permissions</h2><div style={{fontSize:13,color:'#64748b'}}>Single permission source: all role and individual-user permissions are saved only in schoolPermissions/{schoolId}. Teacher profile records store assigned classes and subjects, not editable permissions.</div></div><button className="secondary" onClick={onBack}>← Back</button></div>
   <div style={{...card,display:'flex',gap:8,flexWrap:'wrap'}}><button className={mode==='role'?'primary':'secondary'} onClick={()=>setMode('role')}>Role Permissions</button><button className={mode==='user'?'primary':'secondary'} onClick={()=>setMode('user')}>Individual Users</button>{mode==='role'&&<select value={role} onChange={e=>setRole(e.target.value)}>{ROLES.map(r=><option value={r} key={r}>{ROLE_LABELS[r]}</option>)}</select>}{mode==='user'&&<><input placeholder="Search user" value={search} onChange={e=>setSearch(e.target.value)} style={{padding:9,border:'1px solid #cbd5e1',borderRadius:8,flex:'1 1 150px'}}/><button className="secondary" onClick={()=>setSelectedUserIds(filteredPeople.map(p=>p.id))}>Select all shown</button><button className="secondary" onClick={()=>setSelectedUserIds([])}>Clear selection</button></>}</div>
   {mode==='user'&&<div style={{...card,display:'grid',gap:8}}><b>Select one or more teachers/users ({selectedUserIds.length} selected)</b>{filteredPeople.map(p=><label key={p.id} style={{display:'flex',alignItems:'center',gap:9,padding:9,border:'1px solid #e2e8f0',borderRadius:9,background:selectedUserIds.includes(p.id)?'#eff6ff':'#fff'}}><input type="checkbox" checked={selectedUserIds.includes(p.id)} onChange={e=>toggleSelectedUser(p.id,e.target.checked)}/><span>{p.displayName||p.name||p.phone||p.id} · {ROLE_LABELS[p.role]||p.role}{p.phone?' · '+p.phone:''}{p.teacherId?' · ID '+p.teacherId:''}</span></label>)}{filteredPeople.length===0&&<small>No matching users found.</small>}</div>}
   {mode==='user'&&!selectedUser?<div style={card}>Select one or more users below. The permission controls will apply to every selected user.</div>:<>
