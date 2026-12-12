@@ -31,14 +31,25 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
   const assignedTeacherClasses=Array.isArray(profile?.classes)?profile.classes:[];
   const allowedTeacherClasses=Array.isArray(teacherPermissions.classAccess)?assignedTeacherClasses.filter(c=>teacherPermissions.classAccess.some(value=>normalizeClassKey(value)===normalizeClassKey(c))):assignedTeacherClasses;
   if(isTeacher&&!allowedTeacherClasses.length){setPayments([]);setStructures([]);setDiscounts([]);setExpenses([]);setLoading(false);return;}
-  const refs=isTeacher?[['feePayments',setPayments],['feeStructures',setStructures]]:[['feePayments',setPayments],['feeStructures',setStructures],['feeDiscounts',setDiscounts],['schoolExpenses',setExpenses]];
+  // Load only the finance collections needed by the selected panel. The
+  // teacher's View permission is checked centrally before this module renders.
+  // School Admin keeps the original full finance data loading behaviour.
+  const needsPayments=!isTeacher||['Fee Collection','Fee Dues','Student Ledger','Fee Receipts','Financial Reports'].includes(active);
+  const needsStructures=!isTeacher||['Fee Collection','Fee Structure','Fee Dues','Student Ledger','Financial Reports'].includes(active);
+  const needsDiscounts=!isTeacher||['Fee Dues','Student Ledger','Discount & Scholarship','Financial Reports'].includes(active);
+  const needsExpenses=!isTeacher||['Expenses','Financial Reports'].includes(active);
+  const refs=[];
+  if(needsPayments)refs.push(['feePayments',setPayments]);
+  if(needsStructures)refs.push(['feeStructures',setStructures]);
+  if(needsDiscounts)refs.push(['feeDiscounts',setDiscounts]);
+  if(needsExpenses)refs.push(['schoolExpenses',setExpenses]);
   const unsubs=refs.map(([name,setter])=>{
    const base=collection(db,name);
    const scoped=isTeacher?query(base,where('schoolId','==',schoolId),where('className','in',allowedTeacherClasses.slice(0,30))):query(base,where('schoolId','==',schoolId));
    return onSnapshot(scoped,snap=>setter(snap.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(e.message));
   });
   setLoading(false);return()=>unsubs.forEach(u=>u());
- },[schoolId,isTeacher,profile?.classes,teacherPermissions.classAccess]);
+ },[schoolId,isTeacher,active,profile?.classes,teacherPermissions.classAccess]);
  const isFinanceActiveStudent=s=>!s.passedOut&&!['passed out','transferred','inactive','left','deleted'].includes(String(s.status||'').trim().toLowerCase())&&s.isActive!==false;
  const activeStudents=students.filter(isFinanceActiveStudent);
  const collectionClasses=getClassOptionsWithLegacy([...CLASS_OPTIONS.map(item=>item.value),...students,...payments,...structures].map(item=>typeof item==='string'?item:item.className)).map(item=>item.value);
