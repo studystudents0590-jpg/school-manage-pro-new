@@ -24,6 +24,26 @@ service firebase.storage {
         && request.resource.contentType.matches('(image/.*|application/pdf|text/.*|application/msword|application/vnd.openxmlformats-officedocument\\.wordprocessingml\\.document)');
       allow delete: if activeSchoolUser(schoolId);
     }
+    // Parents may upload/read submissions only for active homework
+    // assignments explicitly addressed to their signed-in parent UID.
+    match /homework/{schoolId}/submissions/{assignmentId}/{fileName} {
+      function parentForAssignment() {
+        return signedIn()
+          && userDoc().data.role == 'parent'
+          && userDoc().data.schoolId == schoolId
+          && schoolDoc(schoolId).data.status == 'Active'
+          && firestore.exists(/databases/(default)/documents/homeworkAssignments/$(assignmentId))
+          && firestore.get(/databases/(default)/documents/homeworkAssignments/$(assignmentId)).data.schoolId == schoolId
+          && firestore.get(/databases/(default)/documents/homeworkAssignments/$(assignmentId)).data.status == 'Active'
+          && firestore.get(/databases/(default)/documents/homeworkAssignments/$(assignmentId)).data.parentUids is list
+          && request.auth.uid in firestore.get(/databases/(default)/documents/homeworkAssignments/$(assignmentId)).data.parentUids;
+      }
+      allow read: if parentForAssignment() || activeSchoolUser(schoolId);
+      allow create, update: if parentForAssignment()
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches('(image/.*|application/pdf|text/.*|application/msword|application/vnd.openxmlformats-officedocument\\.wordprocessingml\\.document)');
+      allow delete: if false;
+    }
     match /{allPaths=**} {
       allow read, write: if false;
     }
