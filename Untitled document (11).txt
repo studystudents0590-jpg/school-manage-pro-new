@@ -1,0 +1,1367 @@
+﻿rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function hasUser() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+    function isSuperAdmin() {
+      return hasUser() && userDoc().data.role == 'superadmin';
+    }
+    function isAppOwner() {
+      return signedIn()
+        && request.auth.uid == 'axjtzbtoMzXJlqHUdUgZykDYgSw2'
+        && hasUser()
+        && userDoc().data.role == 'superadmin';
+    }
+    function isSchoolAdmin() {
+      return hasUser() && userDoc().data.role == 'schooladmin';
+    }
+    function isTeacher() {
+      return hasUser() && userDoc().data.role == 'teacher';
+    }
+    function schoolIsActive(schoolId) {
+      return schoolId is string
+        && exists(/databases/$(database)/documents/schools/$(schoolId))
+        && get(/databases/$(database)/documents/schools/$(schoolId)).data.status == 'Active';
+    }
+    function isParent() {
+      return hasUser()
+        && userDoc().data.role == 'parent'
+        && schoolIsActive(userDoc().data.schoolId);
+    }
+    function mySchoolId() {
+      return userDoc().data.schoolId;
+    }
+    function mySchoolIsActive() {
+      return isSchoolAdmin()
+        && mySchoolId() is string
+        && exists(/databases/$(database)/documents/schools/$(mySchoolId()))
+        && get(/databases/$(database)/documents/schools/$(mySchoolId())).data.status == 'Active';
+    }
+    function belongsToMyActiveSchool(schoolId) {
+      return mySchoolIsActive() && mySchoolId() == schoolId;
+    }
+    function financeCreateForMySchool() {
+      return request.resource.data.schoolId is string
+        && belongsToMyActiveSchool(request.resource.data.schoolId);
+    }
+    function teacherDoc() {
+      return get(/databases/$(database)/documents/teachers/$(userDoc().data.teacherId));
+    }
+    function teacherSchoolIsActive(teacherData) {
+      return teacherData.schoolId is string
+        && exists(/databases/$(database)/documents/schools/$(teacherData.schoolId))
+        && get(/databases/$(database)/documents/schools/$(teacherData.schoolId)).data.status == 'Active';
+    }
+    function teacherEmailIsVerifiedMatch(teacherData) {
+      return signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && teacherData.email is string
+        && teacherData.email == request.auth.token.email.lower();
+    }
+    function teacherIsLinkedAndActive() {
+      return isTeacher()
+        && userDoc().data.teacherId is string
+        && exists(/databases/$(database)/documents/teachers/$(userDoc().data.teacherId))
+        && teacherDoc().data.teacherAuthUid == request.auth.uid
+        && teacherDoc().data.status == 'Active'
+        && teacherDoc().data.schoolId == userDoc().data.schoolId
+        && (
+          (teacherDoc().data.get('teacherLoginEmail', '') is string
+            && teacherDoc().data.get('teacherLoginEmail', '') != ''
+            && request.auth.token.email is string
+            && teacherDoc().data.get('teacherLoginEmail', '').lower() == request.auth.token.email.lower())
+          || (teacherDoc().data.get('teacherLoginEmail', '') == ''
+            && teacherEmailIsVerifiedMatch(teacherDoc().data))
+        )
+        && teacherSchoolIsActive(teacherDoc().data);
+    }
+    // Student reads use the immutable Auth UID link as the identity proof.
+    // Do not additionally require an email-token match here: legacy teacher
+    // accounts can have a synthetic login email that differs from the staff
+    // email, even though teacherAuthUid, teacherId and schoolId are correct.
+    // The /teachers get rule has a self-contained UID check, avoiding recursion.
+    function teacherIsUidLinkedAndActive() {
+      return isTeacher()
+        && userDoc().data.teacherId is string
+        && exists(/databases/$(database)/documents/teachers/$(userDoc().data.teacherId))
+        && teacherDoc().data.teacherAuthUid == request.auth.uid
+        && teacherDoc().data.status == 'Active'
+        && teacherDoc().data.schoolId == userDoc().data.schoolId
+        && teacherSchoolIsActive(teacherDoc().data);
+    }
+    // STUDENT READ PERMISSIONS
+    function teacherSchoolPermissionData() {
+      // Resolve the central permission document from the authenticated user's
+      // school link, not by re-reading the teacher profile. This keeps the
+      // permission lookup independent from the /teachers document rule.
+      let schoolId = userDoc().data.schoolId;
+      return schoolId is string
+        && exists(/databases/$(database)/documents/schoolPermissions/$(schoolId))
+        ? get(/databases/$(database)/documents/schoolPermissions/$(schoolId)).data
+        : {};
+    }
+    function teacherIndividualPermissionData() {
+      let config = teacherSchoolPermissionData();
+      let currentUsers = config.get('users', {});
+      // Single source of truth: Auth UID keyed records in schoolPermissions.
+      // Legacy teacherId/individualUsers maps are migrated by the School Admin UI.
+      return currentUsers.get(request.auth.uid, {});
+    }
+    // Numeric and ordinal spellings are equivalent only when the same grade
+    // is present in BOTH the teacher's assigned classes and saved classAccess.
+    // Custom class names remain exact-match only.
+    function teacherClassAccess(className) {
+      let individual = teacherIndividualPermissionData();
+      let classAccess = individual.get('classAccess', teacherDoc().data.classes);
+      return className is string
+        && teacherDoc().data.classes is list
+        && classAccess is list
+        && ((className in teacherDoc().data.classes && className in classAccess)
+          || (className in ['1','1st','Class 1','Class 1st'] && teacherDoc().data.classes.hasAny(['1','1st','Class 1','Class 1st']) && classAccess.hasAny(['1','1st','Class 1','Class 1st']))
+          || (className in ['2','2nd','Class 2','Class 2nd'] && teacherDoc().data.classes.hasAny(['2','2nd','Class 2','Class 2nd']) && classAccess.hasAny(['2','2nd','Class 2','Class 2nd']))
+          || (className in ['3','3rd','Class 3','Class 3rd'] && teacherDoc().data.classes.hasAny(['3','3rd','Class 3','Class 3rd']) && classAccess.hasAny(['3','3rd','Class 3','Class 3rd']))
+          || (className in ['4','4th','Class 4','Class 4th'] && teacherDoc().data.classes.hasAny(['4','4th','Class 4','Class 4th']) && classAccess.hasAny(['4','4th','Class 4','Class 4th']))
+          || (className in ['5','5th','Class 5','Class 5th'] && teacherDoc().data.classes.hasAny(['5','5th','Class 5','Class 5th']) && classAccess.hasAny(['5','5th','Class 5','Class 5th']))
+          || (className in ['6','6th','Class 6','Class 6th'] && teacherDoc().data.classes.hasAny(['6','6th','Class 6','Class 6th']) && classAccess.hasAny(['6','6th','Class 6','Class 6th']))
+          || (className in ['7','7th','Class 7','Class 7th'] && teacherDoc().data.classes.hasAny(['7','7th','Class 7','Class 7th']) && classAccess.hasAny(['7','7th','Class 7','Class 7th']))
+          || (className in ['8','8th','Class 8','Class 8th'] && teacherDoc().data.classes.hasAny(['8','8th','Class 8','Class 8th']) && classAccess.hasAny(['8','8th','Class 8','Class 8th']))
+          || (className in ['9','9th','Class 9','Class 9th'] && teacherDoc().data.classes.hasAny(['9','9th','Class 9','Class 9th']) && classAccess.hasAny(['9','9th','Class 9','Class 9th']))
+          || (className in ['10','10th','Class 10','Class 10th'] && teacherDoc().data.classes.hasAny(['10','10th','Class 10','Class 10th']) && classAccess.hasAny(['10','10th','Class 10','Class 10th']))
+          || (className in ['11','11th','Class 11','Class 11th'] && teacherDoc().data.classes.hasAny(['11','11th','Class 11','Class 11th']) && classAccess.hasAny(['11','11th','Class 11','Class 11th']))
+          || (className in ['12','12th','Class 12','Class 12th'] && teacherDoc().data.classes.hasAny(['12','12th','Class 12','Class 12th']) && classAccess.hasAny(['12','12th','Class 12','Class 12th'])));
+    }
+    function teacherConfiguredPermission(moduleName, action) {
+      let individualPermissions = teacherIndividualPermissionData().get('permissions', {});
+      let config = teacherSchoolPermissionData();
+      let roles = config.get('roles', config.get('rolePermissions', {}));
+      let individualModule = individualPermissions.get(moduleName, {});
+      let rolePermissions = roles.get('teacher', roles.get('Teacher', {}));
+      let roleModule = rolePermissions.get(moduleName, {});
+      let hasIndividualAction = individualModule is map && individualModule.keys().hasAny([action]);
+      let hasRoleAction = roleModule is map && roleModule.keys().hasAny([action]);
+      return hasIndividualAction
+        ? individualModule.get(action, false) == true
+        : (hasRoleAction ? roleModule.get(action, false) == true : null);
+    }
+    function teacherLegacyPermissionGrant(moduleName, action) {
+      // No permission is read from teachers/{teacherId}; all grants are central.
+      return false;
+    }
+    function teacherCanPerform(moduleName, action, className) {
+      let configuredPermission = teacherConfiguredPermission(moduleName, action);
+      let allowed = configuredPermission == null
+        ? teacherLegacyPermissionGrant(moduleName, action)
+        : configuredPermission == true;
+      return teacherIsLinkedAndActive()
+        && allowed
+        && teacherClassAccess(className);
+    }
+    function teacherCanReadStudentAction(moduleName, action) {
+      // This helper checks only the central permission grant. Identity, school
+      // ownership and class scope are checked once by teacherCanReadStudent.
+      let configuredPermission = teacherConfiguredPermission(moduleName, action);
+      let allowed = configuredPermission == null
+        ? teacherLegacyPermissionGrant(moduleName, action)
+        : configuredPermission == true;
+      return allowed;
+    }
+    function teacherCanReadStudent(studentData) {
+      return teacherIsUidLinkedAndActive()
+        && studentData.schoolId == userDoc().data.schoolId
+        && teacherClassAccess(studentData.className)
+        && (
+          teacherCanReadStudentAction('Students', 'View')
+          || teacherCanReadStudentAction('Admission', 'View')
+          || teacherCanReadStudentAction('Admission', 'Add')
+          || teacherCanReadStudentAction('Attendance', 'View')
+          || teacherCanReadStudentAction('Student Performance & Progress', 'View')
+          || teacherCanReadStudentAction('Fee Status', 'View')
+          || teacherCanReadStudentAction('Fee Collection', 'View')
+        );
+    }
+    function teacherCanCreateStudent(studentData) {
+      return teacherCanPerform('Admission', 'Add', studentData.className)
+        && studentData.schoolId == teacherDoc().data.schoolId
+        && studentData.status == 'Active';
+    }
+    function teacherCanEditStudent(oldData, newData) {
+      return teacherCanPerform('Admission', 'Edit', oldData.className)
+        && oldData.schoolId == teacherDoc().data.schoolId
+        && newData.schoolId == oldData.schoolId
+        && newData.className == oldData.className
+        && newData.diff(oldData).affectedKeys().hasOnly([
+          'name', 'admissionNo', 'penNumber', 'aadhaarLast4', 'admissionDate',
+          'fatherName', 'motherName', 'section', 'dob', 'gender', 'phone',
+          'whatsapp', 'address', 'email', 'academicYear', 'admissionType',
+          'admissionFee', 'renewalFee', 'admissionFeeStatus', 'examFee',
+          'examFeeStatus', 'monthlySchoolFee', 'transportOpted', 'vanRoute',
+          'vanStartDate', 'monthlyVanFee', 'otherFeeName', 'otherFeeAmount',
+          'feeConfig', 'updatedAt'
+        ]);
+    }
+    // Use the same central permission resolver as the rest of the app.
+    // This supports individual-user, Teacher-role and legacy permissions,
+    // while keeping the teacher restricted to assigned classes and own school.
+    function teacherCanReadAcademicClass(classData) {
+      return classData.className is string
+        && teacherCanPerform('Classes & Sections', 'View', classData.className)
+        && classData.schoolId == teacherDoc().data.schoolId;
+    }
+    function teacherCanReadAdmissionClass(classData) {
+      return classData.className is string
+        && (teacherCanPerform('Admission', 'View', classData.className)
+          || teacherCanPerform('Admission', 'Add', classData.className))
+        && classData.schoolId == teacherDoc().data.schoolId;
+    }
+    function teacherHasSyllabusModule() {
+      return teacherIsLinkedAndActive()
+        && teacherDoc().data.permissions is map
+        && teacherDoc().data.permissions['Subjects & Syllabus'] == true;
+    }
+    // A teacher must be allowed to read the assigned subject document itself.
+    // Do not call teacherCanReadSyllabus() for schoolSubjects: subject documents
+    // do not have a subjectId pointing back to themselves.
+    function teacherCanReadAssignedSubject(data) {
+      return teacherHasSyllabusModule()
+        && teacherDoc().data.permissions['Syllabus: View'] == true
+        && data.schoolId == teacherDoc().data.schoolId
+        && data.className is string
+        && teacherDoc().data.classes is list
+        && data.className in teacherDoc().data.classes
+        && data.teacherIds is list
+        && userDoc().data.teacherId in data.teacherIds;
+    }
+    // Syllabus plan access is checked through its linked schoolSubjects record.
+    // Query-friendly read rule: the app query constrains schoolId, sessionId,
+    // className and teacherIds. Do not use cross-document get() checks here:
+    // Firestore cannot treat Rules as filters, so those checks make a valid
+    // teacher query fail even when the teacher is assigned to the plan.
+    // Teacher-created plans are still validated against schoolSubjects by
+    // teacherCanCreateSyllabus(), and teachers cannot change plan identity.
+    function teacherCanReadSyllabus(data) {
+      return teacherHasSyllabusModule()
+        && teacherDoc().data.permissions['Syllabus: View'] == true
+        && data.schoolId == teacherDoc().data.schoolId
+        && data.className is string
+        && teacherDoc().data.classes is list
+        && data.className in teacherDoc().data.classes
+        && data.teacherIds is list
+        && userDoc().data.teacherId in data.teacherIds;
+    }
+    function teacherCanCreateSyllabus(data) {
+      return teacherHasSyllabusModule()
+        && teacherDoc().data.permissions['Syllabus: Create'] == true
+        && data.schoolId == teacherDoc().data.schoolId
+        && data.className is string
+        && teacherDoc().data.classes is list
+        && data.className in teacherDoc().data.classes
+        && data.subjectId is string
+        && exists(/databases/$(database)/documents/schoolSubjects/$(data.subjectId))
+        && get(/databases/$(database)/documents/schoolSubjects/$(data.subjectId)).data.schoolId == data.schoolId
+        && get(/databases/$(database)/documents/schoolSubjects/$(data.subjectId)).data.sessionId == data.sessionId
+        && get(/databases/$(database)/documents/schoolSubjects/$(data.subjectId)).data.className == data.className
+        && get(/databases/$(database)/documents/schoolSubjects/$(data.subjectId)).data.teacherIds is list
+        && userDoc().data.teacherId in get(/databases/$(database)/documents/schoolSubjects/$(data.subjectId)).data.teacherIds;
+    }
+    function teacherCanEditSyllabus(oldData, newData) {
+      return teacherCanReadSyllabus(oldData)
+        && teacherDoc().data.permissions['Syllabus: Edit'] == true
+        && teacherCanReadSyllabus(newData)
+        && newData.schoolId == oldData.schoolId
+        && newData.sessionId == oldData.sessionId
+        && newData.className == oldData.className
+        && newData.subjectId == oldData.subjectId
+        && newData.subjectName == oldData.subjectName
+        && newData.teacherIds == oldData.teacherIds
+        && newData.diff(oldData).affectedKeys().hasOnly(['chapters', 'updatedAt', 'updatedBy']);
+    }
+    function teacherCanDeleteSyllabus(data) {
+      return teacherCanReadSyllabus(data)
+        && teacherDoc().data.permissions['Syllabus: Delete'] == true;
+    }
+    // STUDENT PERFORMANCE & PROGRESS
+    function teacherHasPerformancePermission() {
+      return teacherIsLinkedAndActive()
+        && teacherDoc().data.permissions is map
+        && teacherDoc().data.permissions['Student Performance & Progress'] == true;
+    }
+    function teacherCanReadPerformanceStudent(studentData) {
+      return teacherHasPerformancePermission()
+        && studentData.schoolId == teacherDoc().data.schoolId
+        && studentData.className is string
+        && teacherDoc().data.classes is list
+        && studentData.className in teacherDoc().data.classes;
+    }
+    function teacherCanReadPerformanceSubject(subjectData) {
+      return teacherHasPerformancePermission()
+        && subjectData.schoolId == teacherDoc().data.schoolId
+        && subjectData.className is string
+        && teacherDoc().data.classes is list
+        && subjectData.className in teacherDoc().data.classes
+        && subjectData.teacherIds is list
+        && userDoc().data.teacherId in subjectData.teacherIds;
+    }
+    function teacherCanReadPerformanceSyllabus(planData) {
+      return teacherHasPerformancePermission()
+        && planData.schoolId == teacherDoc().data.schoolId
+        && planData.className is string
+        && teacherDoc().data.classes is list
+        && planData.className in teacherDoc().data.classes
+        && planData.teacherIds is list
+        && userDoc().data.teacherId in planData.teacherIds
+        && planData.subjectId is string
+        && exists(/databases/$(database)/documents/schoolSubjects/$(planData.subjectId))
+        && get(/databases/$(database)/documents/schoolSubjects/$(planData.subjectId)).data.schoolId == planData.schoolId
+        && get(/databases/$(database)/documents/schoolSubjects/$(planData.subjectId)).data.className == planData.className
+        && get(/databases/$(database)/documents/schoolSubjects/$(planData.subjectId)).data.teacherIds is list
+        && userDoc().data.teacherId in get(/databases/$(database)/documents/schoolSubjects/$(planData.subjectId)).data.teacherIds;
+    }
+    function performanceStudentMatches(data) {
+      return data.studentId is string
+        && exists(/databases/$(database)/documents/students/$(data.studentId))
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.schoolId == data.schoolId
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.className == data.className;
+    }
+    function performanceSubjectMatches(data) {
+      return data.subjectId is string
+        && exists(/databases/$(database)/documents/schoolSubjects/$(data.subjectId))
+        && get(/databases/$(database)/documents/schoolSubjects/$(data.subjectId)).data.schoolId == data.schoolId
+        && get(/databases/$(database)/documents/schoolSubjects/$(data.subjectId)).data.className == data.className;
+    }
+    function teacherCanUsePerformanceSubject(data) {
+      return teacherHasPerformancePermission()
+        && data.schoolId == teacherDoc().data.schoolId
+        && data.className is string
+        && teacherDoc().data.classes is list
+        && data.className in teacherDoc().data.classes
+        && performanceSubjectMatches(data)
+        && get(/databases/$(database)/documents/schoolSubjects/$(data.subjectId)).data.teacherIds is list
+        && userDoc().data.teacherId in get(/databases/$(database)/documents/schoolSubjects/$(data.subjectId)).data.teacherIds;
+    }
+    function validPerformanceEntry(data) {
+      return data.schoolId is string
+        && data.sessionId is string
+        && data.studentId is string
+        && data.studentName is string
+        && data.className is string
+        && data.subjectId is string
+        && data.subjectName is string
+        && data.topicProgress is map
+        && data.updatedAt is timestamp
+        && data.updatedBy == request.auth.uid
+        && performanceStudentMatches(data)
+        && performanceSubjectMatches(data);
+    }
+    function teacherCanReadPerformanceEntry(data) {
+      // Query-friendly: scope is enforced by schoolId + className + subjectId
+      // filters, and the assigned subject document is checked above.
+      // New writes still validate the linked student with validPerformanceEntry().
+      return teacherCanUsePerformanceSubject(data);
+    }
+    function parentCanReadPerformanceSettings(schoolId) {
+      return isParent()
+        && userDoc().data.schoolId == schoolId;
+    }
+    function parentCanReadPerformanceEntry(data) {
+      return isParent()
+        && data.schoolId == userDoc().data.schoolId
+        && data.studentId is string
+        && exists(/databases/$(database)/documents/students/$(data.studentId))
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.schoolId == data.schoolId
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.schoolId == data.schoolId
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.parentUid == request.auth.uid
+        && exists(/databases/$(database)/documents/studentPerformanceSettings/$(data.schoolId))
+        && get(/databases/$(database)/documents/studentPerformanceSettings/$(data.schoolId)).data.sections is map
+        && (get(/databases/$(database)/documents/studentPerformanceSettings/$(data.schoolId)).data.sections.subjects == true
+          || get(/databases/$(database)/documents/studentPerformanceSettings/$(data.schoolId)).data.sections.chaptersTopics == true);
+    }
+    function performanceRemarkMatches(data) {
+      return data.schoolId is string
+        && data.studentId is string
+        && data.className is string
+        && data.subjectId is string
+        && performanceStudentMatches(data)
+        && performanceSubjectMatches(data);
+    }
+    function teacherCanReadPerformanceRemark(data) {
+      // Query-friendly: teachers can read remarks only for their own school,
+      // assigned class and assigned subject. Student identity is validated on create.
+      return teacherCanUsePerformanceSubject(data);
+    }
+    function parentCanReadPerformanceRemark(data) {
+      return isParent()
+        && data.schoolId == userDoc().data.schoolId
+        && data.studentId is string
+        && exists(/databases/$(database)/documents/students/$(data.studentId))
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.schoolId == data.schoolId
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.parentUid == request.auth.uid
+        && exists(/databases/$(database)/documents/studentPerformanceSettings/$(data.schoolId))
+        && get(/databases/$(database)/documents/studentPerformanceSettings/$(data.schoolId)).data.sections is map
+        && get(/databases/$(database)/documents/studentPerformanceSettings/$(data.schoolId)).data.sections.remarks == true;
+    }
+    // RESULTS & REPORT CARDS
+    function teacherCanReadResults(data) {
+      return teacherIsLinkedAndActive()
+        && teacherDoc().data.permissions is map
+        && teacherDoc().data.permissions['Results & Report Cards'] == true
+        && data.schoolId == teacherDoc().data.schoolId;
+    }
+    function teacherCanEnterResults(data) {
+      return teacherCanReadResults(data)
+        && teacherDoc().data.permissions['Result Entry - All Classes & All Subjects'] == true;
+    }
+    function teacherCanReadResultStudent(studentData) {
+      return teacherCanEnterResults(studentData)
+        && studentData.schoolId == teacherDoc().data.schoolId;
+    }
+    function validTeacherResultMark(data) {
+      return data.schoolId == teacherDoc().data.schoolId
+        && data.examId is string
+        && exists(/databases/$(database)/documents/schoolExams/$(data.examId))
+        && get(/databases/$(database)/documents/schoolExams/$(data.examId)).data.schoolId == data.schoolId
+        && data.studentId is string
+        && exists(/databases/$(database)/documents/students/$(data.studentId))
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.schoolId == data.schoolId
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.className == data.className
+        && data.className is string
+        && data.subject is string
+        && data.maximum is number
+        && data.absent is bool;
+    }
+    // PARENT MODULE VIEW PERMISSIONS
+    // Mirrors the existing UI resolver: an individual user's explicit View
+    // value overrides the Parent role value; missing settings use the safe
+    // read-only Parent template. This never grants write access.
+    function parentModuleView(moduleName) {
+      return isParent() && (
+        !exists(/databases/$(database)/documents/schoolPermissions/$(userDoc().data.schoolId))
+          ? moduleName in ['Dashboard', 'Students', 'Attendance', 'Results & Report Cards', 'Homework', 'Timetable', 'Parent Portal', 'Notices', 'Admit Cards']
+          : parentModuleViewFromConfig(moduleName)
+      );
+    }
+    function parentModuleViewFromConfig(moduleName) {
+      let config = get(/databases/$(database)/documents/schoolPermissions/$(userDoc().data.schoolId)).data;
+      let users = config.get('users', config.get('individualUsers', {}));
+      let roles = config.get('roles', config.get('rolePermissions', {}));
+      let userRecord = users.get(request.auth.uid, {});
+      let userPermissions = userRecord.get('permissions', userRecord);
+      let rolePermissions = roles.get('parent', roles.get('Parent', {}));
+      let userModule = userPermissions.get(moduleName, {});
+      let roleModule = rolePermissions.get(moduleName, {});
+      return userModule.keys().hasAny(['View'])
+        ? userModule.get('View', false) == true
+        : userModule.keys().hasAny(['view'])
+          ? userModule.get('view', false) == true
+          : roleModule.keys().hasAny(['View'])
+            ? roleModule.get('View', false) == true
+            : roleModule.keys().hasAny(['view'])
+              ? roleModule.get('view', false) == true
+              : moduleName in ['Dashboard', 'Students', 'Attendance', 'Results & Report Cards', 'Homework', 'Timetable', 'Parent Portal', 'Notices', 'Admit Cards'];
+    }
+    // PARENT + TIMETABLE HELPERS
+    function parentCanReadLinkedStudent(studentData) {
+      return isParent()
+        && (parentModuleView('Students') || parentModuleView('Homework') || parentModuleView('Admit Cards') || parentModuleView('Parent Portal'))
+        && studentData.schoolId == userDoc().data.schoolId
+        && studentData.parentUid == request.auth.uid;
+    }
+    // Parent admit-card access: published/active cards for a linked child only.
+    function parentCanReadAdmitCard(data) {
+      return isParent()
+        && parentModuleView('Admit Cards')
+        && data.schoolId == userDoc().data.schoolId
+        && data.studentId is string
+        && exists(/databases/$(database)/documents/students/$(data.studentId))
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.schoolId == data.schoolId
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.parentUid == request.auth.uid
+        && data.status in ['Published', 'Active'];
+    }
+    function parentCanReadResultMark(data) {
+      return isParent()
+        && parentModuleView('Results & Report Cards')
+        && data.schoolId == userDoc().data.schoolId
+        && data.studentId is string
+        && exists(/databases/$(database)/documents/students/$(data.studentId))
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.schoolId == data.schoolId
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.parentUid == request.auth.uid;
+    }
+    function teacherCanReadTimetable(data) {
+      return teacherIsLinkedAndActive()
+        && teacherDoc().data.schoolId == data.schoolId
+        && teacherDoc().data.permissions is map
+        && teacherDoc().data.permissions['Timetable'] == true
+        && data.className is string
+        && teacherDoc().data.classes is list
+        && data.className in teacherDoc().data.classes;
+    }
+    function parentCanReadTimetable(data) {
+      return isParent()
+        && parentModuleView('Timetable')
+        && userDoc().data.schoolId == data.schoolId
+        && data.status == 'Active'
+        && data.parentUids is list
+        && request.auth.uid in data.parentUids;
+    }
+    function canReadTimetable(data) {
+      return isSuperAdmin()
+        || belongsToMyActiveSchool(data.schoolId)
+        || teacherCanReadTimetable(data)
+        || parentCanReadTimetable(data);
+    }
+    // ATTENDANCE HELPERS
+    function attendanceStudentMatches(data) {
+      return data.studentId is string
+        && exists(/databases/$(database)/documents/students/$(data.studentId))
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.schoolId == data.schoolId
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.className == data.className;
+    }
+    function teacherCanReadAttendance(data) {
+      return teacherIsLinkedAndActive()
+        && teacherDoc().data.permissions is map
+        && teacherDoc().data.permissions['Attendance'] == true
+        && data.schoolId == teacherDoc().data.schoolId
+        && data.className is string
+        && teacherDoc().data.classes is list
+        && data.className in teacherDoc().data.classes;
+    }
+    function parentCanReadAttendance(data) {
+      return isParent()
+        && parentModuleView('Attendance')
+        && data.schoolId == userDoc().data.schoolId
+        && data.studentId is string
+        && exists(/databases/$(database)/documents/students/$(data.studentId))
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.schoolId == data.schoolId
+        && get(/databases/$(database)/documents/students/$(data.studentId)).data.parentUid == request.auth.uid;
+    }
+    // USERS
+    // A School Admin may list/read user profiles only inside their own school.
+    // This is required by Roles & Permissions, which queries users by schoolId.
+    // Teachers and other users remain limited to their own profile; Super Admin
+    // retains cross-school administration access.
+    match /users/{uid} {
+      allow get: if signedIn()
+        && (request.auth.uid == uid
+          || isSuperAdmin()
+          || (isSchoolAdmin() && resource.data.schoolId == userDoc().data.schoolId));
+      allow list: if isSuperAdmin()
+        || (isSchoolAdmin() && resource.data.schoolId == userDoc().data.schoolId);
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == 'schooladmin'
+        && request.resource.data.schoolId is string
+        && exists(/databases/$(database)/documents/schools/$(request.resource.data.schoolId))
+        && get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.ownerUid == uid
+        && request.resource.data.email == request.auth.token.email;
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.auth.token.email_verified == true
+        && request.resource.data.role == 'teacher'
+        && request.resource.data.teacherId is string
+        && exists(/databases/$(database)/documents/teachers/$(request.resource.data.teacherId))
+        && get(/databases/$(database)/documents/teachers/$(request.resource.data.teacherId)).data.teacherAuthUid == uid
+        && get(/databases/$(database)/documents/teachers/$(request.resource.data.teacherId)).data.status == 'Active'
+        && get(/databases/$(database)/documents/teachers/$(request.resource.data.teacherId)).data.email == request.auth.token.email.lower()
+        && get(/databases/$(database)/documents/teachers/$(request.resource.data.teacherId)).data.schoolId == request.resource.data.schoolId
+        && get(/databases/$(database)/documents/teachers/$(request.resource.data.teacherId)).data.schoolName == request.resource.data.schoolName
+        && get(/databases/$(database)/documents/teachers/$(request.resource.data.teacherId)).data.name == request.resource.data.displayName
+        && teacherSchoolIsActive(get(/databases/$(database)/documents/teachers/$(request.resource.data.teacherId)).data)
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.keys().hasOnly(['role', 'teacherId', 'schoolId', 'schoolName', 'displayName', 'email', 'createdAt']);
+      // Teacher profiles are created by the School Admin after the Teacher Auth
+      // account is created through a secondary Firebase Auth instance (Parent-style flow).
+      // The Firestore request remains authenticated as the School Admin.
+      allow create: if signedIn()
+        && request.resource.data.role == 'teacher'
+        && request.resource.data.teacherId is string
+        && request.resource.data.schoolId is string
+        && request.resource.data.phone is string
+        && request.resource.data.email == ('teacher' + request.resource.data.phone + '@teachers.schoolmanagerpro.app')
+        && exists(/databases/$(database)/documents/teachers/$(request.resource.data.teacherId))
+        && get(/databases/$(database)/documents/teachers/$(request.resource.data.teacherId)).data.teacherAuthUid == uid
+        && get(/databases/$(database)/documents/teachers/$(request.resource.data.teacherId)).data.teacherLoginEmail == request.resource.data.email
+        && get(/databases/$(database)/documents/teachers/$(request.resource.data.teacherId)).data.teacherLoginPhone == request.resource.data.phone
+        && get(/databases/$(database)/documents/teachers/$(request.resource.data.teacherId)).data.schoolId == request.resource.data.schoolId
+        && get(/databases/$(database)/documents/teachers/$(request.resource.data.teacherId)).data.status == 'Active'
+        && teacherSchoolIsActive(get(/databases/$(database)/documents/teachers/$(request.resource.data.teacherId)).data)
+        && (isSuperAdmin() || (isSchoolAdmin() && userDoc().data.schoolId == request.resource.data.schoolId))
+        && request.resource.data.keys().hasOnly(['role','teacherId','schoolId','schoolName','displayName','email','phone','contactEmail','createdAt','updatedAt']);
+      // Parent profiles are created only after a new Firebase Auth account is
+      // created by the signed-in School Admin/Super Admin in the app.
+      // The email must match the normalized phone-derived Parent login identity.
+      allow create: if signedIn()
+        && request.resource.data.role == 'parent'
+        && request.resource.data.schoolId is string
+        && request.resource.data.phone is string
+        && request.resource.data.email == ('parent' + request.resource.data.phone + '@parents.schoolmanagerpro.app')
+        && schoolIsActive(request.resource.data.schoolId)
+        && (
+          isSuperAdmin()
+          || (isSchoolAdmin()
+            && userDoc().data.schoolId == request.resource.data.schoolId)
+        );
+      allow update, delete: if isSuperAdmin();
+    }
+    // SCHOOLS
+    match /schools/{schoolId} {
+      allow create: if isSuperAdmin() || (signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.status == 'Pending');
+      allow read: if isSuperAdmin()
+        || (signedIn() && resource.data.ownerUid == request.auth.uid)
+        || belongsToMyActiveSchool(schoolId)
+        || (teacherIsLinkedAndActive() && teacherDoc().data.schoolId == schoolId)
+        || (isParent() && userDoc().data.schoolId == schoolId);
+      allow update: if isAppOwner()
+        || (isSuperAdmin()
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status']))
+        || (isSuperAdmin()
+          && resource.data.status == 'Pending'
+          && request.resource.data.status == 'Active'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'approvedAt', 'updatedAt']));
+      allow delete: if isAppOwner();
+    }
+    match /schoolProfileUpdateRequests/{requestId} {
+      allow create: if mySchoolIsActive()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.requestedBy == request.auth.uid
+        && request.resource.data.schoolId == mySchoolId()
+        && request.resource.data.status == 'Pending'
+        && request.resource.data.proposed is map
+        && request.resource.data.previous is map;
+      allow read: if isSuperAdmin()
+        || (mySchoolIsActive()
+          && resource.data.ownerUid == request.auth.uid
+          && resource.data.schoolId == mySchoolId());
+      allow update, delete: if isSuperAdmin();
+    }
+    match /students/{studentId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanReadStudent(resource.data)
+        || teacherCanReadResultStudent(resource.data)
+        || teacherCanReadPerformanceStudent(resource.data)
+        || parentCanReadLinkedStudent(resource.data);
+      allow create: if isSuperAdmin()
+        || belongsToMyActiveSchool(request.resource.data.schoolId)
+        || teacherCanCreateStudent(request.resource.data);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == mySchoolId())
+        || teacherCanEditStudent(resource.data, request.resource.data);
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    match /teachers/{teacherId} {
+      // A teacher must be able to read their own linked teacher profile on a
+      // first/direct login. Keep this check self-contained: do not call
+      // teacherIsLinkedAndActive() here because that helper reads teacherDoc()
+      // and would recursively evaluate this same /teachers get rule.
+      allow get: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || (signedIn()
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && userDoc().data.role == 'teacher'
+          && userDoc().data.teacherId == teacherId
+          && userDoc().data.schoolId == resource.data.schoolId
+          && resource.data.teacherAuthUid == request.auth.uid
+          && resource.data.status == 'Active'
+          && teacherSchoolIsActive(resource.data))
+        || (teacherEmailIsVerifiedMatch(resource.data)
+          && resource.data.status == 'Active'
+          && teacherSchoolIsActive(resource.data)
+          && (!('teacherAuthUid' in resource.data)
+            || resource.data.teacherAuthUid == null
+            || resource.data.teacherAuthUid == request.auth.uid))
+        || (teacherIsLinkedAndActive()
+          && resource.data.teacherAuthUid == request.auth.uid);
+      allow list: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || (teacherEmailIsVerifiedMatch(resource.data)
+          && resource.data.status == 'Active')
+        || (teacherIsLinkedAndActive()
+          && resource.data.teacherAuthUid == request.auth.uid);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.status == 'Active');
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && ((!('teacherAuthUid' in resource.data)
+              && !('teacherAuthUid' in request.resource.data))
+            || (('teacherAuthUid' in resource.data)
+              && request.resource.data.teacherAuthUid == resource.data.teacherAuthUid)
+            || (!('teacherAuthUid' in resource.data)
+              && request.resource.data.teacherAuthUid is string
+              && request.resource.data.teacherLoginPhone is string
+              && request.resource.data.teacherLoginEmail == ('teacher' + request.resource.data.teacherLoginPhone + '@teachers.schoolmanagerpro.app'))
+            || (('teacherAuthUid' in resource.data)
+              && !('teacherAuthUid' in request.resource.data)
+              && !exists(/databases/$(database)/documents/users/$(resource.data.teacherAuthUid))))
+          && (request.resource.data.email == resource.data.email
+            || !('teacherAuthUid' in resource.data)
+            || resource.data.teacherAuthUid == null)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name', 'employeeId', 'email', 'phone', 'designation', 'qualification',
+            'joiningDate', 'classes', 'subjects', 'status', 'updatedAt', 'replacesTeacherId',
+            'exitReason', 'exitType', 'exitDate', 'replacedBy',
+            'teacherAuthUid', 'teacherLoginEmail', 'teacherLoginPhone',
+            'loginLinkedAt', 'teacherLoginStatus'
+          ])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['teacherAuthUid','teacherLoginEmail','teacherLoginPhone','loginLinkedAt','teacherLoginStatus'])
+            || (request.resource.data.teacherAuthUid is string
+              && request.resource.data.teacherLoginPhone is string
+              && request.resource.data.teacherLoginEmail == ('teacher' + request.resource.data.teacherLoginPhone + '@teachers.schoolmanagerpro.app')
+              && request.resource.data.teacherLoginStatus == 'Active')
+            || (('teacherAuthUid' in resource.data)
+              && !('teacherAuthUid' in request.resource.data)
+              && !exists(/databases/$(database)/documents/users/$(resource.data.teacherAuthUid)))) )
+        || (teacherEmailIsVerifiedMatch(resource.data)
+          && resource.data.status == 'Active'
+          && (!('teacherAuthUid' in resource.data)
+            || resource.data.teacherAuthUid == null)
+          && request.resource.data.teacherAuthUid == request.auth.uid
+          && request.resource.data.loginLinkedAt is timestamp
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['teacherAuthUid', 'loginLinkedAt'])
+          && teacherSchoolIsActive(resource.data));
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    match /teacherExitRecords/{recordId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.createdBy == request.auth.uid);
+      allow update, delete: if isSuperAdmin();
+    }
+    match /feePayments/{paymentId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanPerform('Fee Collection', 'View', resource.data.className)
+        || teacherCanPerform('Fee Status', 'View', resource.data.className)
+        || teacherCanPerform('Fee Dues', 'View', resource.data.className)
+        || teacherCanPerform('Student Ledger', 'View', resource.data.className)
+        || teacherCanPerform('Fee Receipts', 'View', resource.data.className)
+        || teacherCanPerform('Financial Reports', 'View', resource.data.className);
+      allow create: if isSuperAdmin()
+        || financeCreateForMySchool()
+        || (teacherCanPerform('Fee Collection', 'Add', request.resource.data.className)
+          && request.resource.data.schoolId == teacherDoc().data.schoolId
+          && request.resource.data.studentId is string
+          && request.resource.data.receiptNo is string
+          && request.resource.data.amount is number
+          && (
+            request.resource.data.amount > 0
+            || (request.resource.data.amount < 0
+              && request.resource.data.refundForPaymentId is string
+              && exists(/databases/$(database)/documents/feePayments/$(request.resource.data.refundForPaymentId))
+              && get(/databases/$(database)/documents/feePayments/$(request.resource.data.refundForPaymentId)).data.schoolId == request.resource.data.schoolId
+              && get(/databases/$(database)/documents/feePayments/$(request.resource.data.refundForPaymentId)).data.studentId == request.resource.data.studentId
+              && get(/databases/$(database)/documents/feePayments/$(request.resource.data.refundForPaymentId)).data.className == request.resource.data.className
+              && get(/databases/$(database)/documents/feePayments/$(request.resource.data.refundForPaymentId)).data.amount > 0)
+          ));
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId)
+        || (teacherCanPerform('Fee Collection', 'Edit', resource.data.className)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.studentId == resource.data.studentId);
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanPerform('Fee Collection', 'Delete', resource.data.className);
+    }
+    // Append-only fee audit history. Teacher writes are tied to the matching
+    // Fee Collection action and the teacher's assigned class.
+    match /feePaymentAudit/{auditId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanPerform('Fee Collection', 'View', resource.data.className)
+        || teacherCanPerform('Fee Status', 'View', resource.data.className)
+        || teacherCanPerform('Fee Structure', 'View', resource.data.className)
+        || teacherCanPerform('Fee Dues', 'View', resource.data.className)
+        || teacherCanPerform('Student Ledger', 'View', resource.data.className)
+        || teacherCanPerform('Financial Reports', 'View', resource.data.className);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.actorUid == request.auth.uid)
+        || (teacherIsLinkedAndActive()
+          && request.resource.data.schoolId == teacherDoc().data.schoolId
+          && request.resource.data.actorUid == request.auth.uid
+          && request.resource.data.className is string
+          && (
+            (request.resource.data.action == 'EDIT'
+              && teacherCanPerform('Fee Collection', 'Edit', request.resource.data.className))
+            || (request.resource.data.action == 'CANCEL'
+              && teacherCanPerform('Fee Collection', 'Delete', request.resource.data.className))
+            || (request.resource.data.action == 'REFUND'
+              && teacherCanPerform('Fee Collection', 'Add', request.resource.data.className))
+          ));
+      allow update, delete: if isSuperAdmin();
+    }
+    match /feeStructures/{structureId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanPerform('Fee Collection', 'View', resource.data.className)
+        || teacherCanPerform('Fee Status', 'View', resource.data.className);
+      allow create: if isSuperAdmin()
+        || financeCreateForMySchool();
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.schoolId == mySchoolId());
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    match /feeDiscounts/{discountId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanPerform('Discount & Scholarship', 'View', resource.data.className)
+        || teacherCanPerform('Fee Dues', 'View', resource.data.className)
+        || teacherCanPerform('Student Ledger', 'View', resource.data.className)
+        || teacherCanPerform('Financial Reports', 'View', resource.data.className);
+      allow create: if isSuperAdmin()
+        || financeCreateForMySchool();
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.schoolId == mySchoolId());
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    match /schoolExpenses/{expenseId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || (teacherIsLinkedAndActive()
+          && resource.data.schoolId == userDoc().data.schoolId
+          && teacherConfiguredPermission('Expenses', 'View') == true)
+        || (teacherIsLinkedAndActive()
+          && resource.data.schoolId == userDoc().data.schoolId
+          && teacherConfiguredPermission('Financial Reports', 'View') == true);
+      allow create: if isSuperAdmin()
+        || financeCreateForMySchool();
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.schoolId == mySchoolId());
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    match /academicSessions/{sessionId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || (teacherIsLinkedAndActive()
+          && teacherDoc().data.schoolId == resource.data.schoolId
+          && teacherDoc().data.permissions is map
+          && (teacherDoc().data.permissions['Classes & Sections'] == true
+            || (teacherDoc().data.permissions['Subjects & Syllabus'] == true
+              && teacherDoc().data.permissions['Syllabus: View'] == true)
+            || teacherDoc().data.permissions['Student Performance & Progress'] == true
+            || teacherDoc().data.permissions.get('Admission', false) == true
+            || teacherDoc().data.permissions.get('Admission: View', false) == true
+            || teacherDoc().data.permissions.get('Admission: Add', false) == true));
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.schoolId == mySchoolId());
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.schoolId == mySchoolId());
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    match /schoolClasses/{classId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanReadAcademicClass(resource.data)
+        || teacherCanReadAdmissionClass(resource.data);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.schoolId == mySchoolId());
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.schoolId == mySchoolId());
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    match /schoolSubjects/{subjectId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanReadAssignedSubject(resource.data)
+        || teacherCanEnterResults(resource.data)
+        || teacherCanReadPerformanceSubject(resource.data);
+      allow create: if isSuperAdmin()
+        || belongsToMyActiveSchool(request.resource.data.schoolId);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId);
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    match /syllabusPlans/{planId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanReadSyllabus(resource.data)
+        || teacherCanReadPerformanceSyllabus(resource.data);
+      allow create: if isSuperAdmin()
+        || belongsToMyActiveSchool(request.resource.data.schoolId)
+        || teacherCanCreateSyllabus(request.resource.data);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId)
+        || teacherCanEditSyllabus(resource.data, request.resource.data);
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanDeleteSyllabus(resource.data);
+    }
+    // STUDENT PERFORMANCE ENTRIES
+    match /studentPerformanceEntries/{entryId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanReadPerformanceEntry(resource.data)
+        || parentCanReadPerformanceEntry(resource.data);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && validPerformanceEntry(request.resource.data))
+        || (teacherCanUsePerformanceSubject(request.resource.data)
+          && validPerformanceEntry(request.resource.data));
+      // Keep student/session/class/subject identity fixed; preserve the record
+      // and allow only progress fields and update metadata to change.
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.sessionId == resource.data.sessionId
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.subjectId == resource.data.subjectId
+          && request.resource.data.updatedBy == request.auth.uid
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.topicProgress is map
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['topicProgress', 'updatedAt', 'updatedBy', 'updatedByName']))
+        || (teacherCanReadPerformanceEntry(resource.data)
+          && teacherCanUsePerformanceSubject(request.resource.data)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.sessionId == resource.data.sessionId
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.studentName == resource.data.studentName
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.section == resource.data.section
+          && request.resource.data.subjectId == resource.data.subjectId
+          && request.resource.data.subjectName == resource.data.subjectName
+          && request.resource.data.updatedBy == request.auth.uid
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.topicProgress is map
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['topicProgress', 'updatedAt', 'updatedBy', 'updatedByName']));
+      // No hard deletion: keep historical performance records.
+      allow delete: if isSuperAdmin();
+    }
+    // STUDENT PERFORMANCE REMARKS
+    match /studentPerformanceRemarks/{remarkId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanReadPerformanceRemark(resource.data)
+        || parentCanReadPerformanceRemark(resource.data);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && performanceRemarkMatches(request.resource.data)
+          && request.resource.data.text is string
+          && request.resource.data.kind == 'admin'
+          && request.resource.data.by == request.auth.uid)
+        || (teacherCanUsePerformanceSubject(request.resource.data)
+          && performanceRemarkMatches(request.resource.data)
+          && request.resource.data.text is string
+          && request.resource.data.kind == 'teacher'
+          && request.resource.data.by == request.auth.uid);
+      // Teachers cannot edit or delete remarks. School Admin/Super Admin can.
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.subjectId == resource.data.subjectId
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.kind == resource.data.kind
+          && request.resource.data.updatedBy == request.auth.uid
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['text', 'updatedAt', 'updatedBy', 'updatedByName']));
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    // PARENT VISIBILITY SETTINGS — one document per school, document ID = schoolId.
+    match /studentPerformanceSettings/{settingsId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(settingsId)
+        || (parentCanReadPerformanceSettings(settingsId));
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && settingsId == request.resource.data.schoolId
+          && request.resource.data.sections is map);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && settingsId == resource.data.schoolId
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.sections is map
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['sections', 'updatedAt', 'updatedBy', 'schoolName', 'createdAt'])
+          && request.resource.data.createdAt == resource.data.createdAt);
+      allow delete: if isSuperAdmin();
+    }
+    // SCHOOL TIMETABLES
+    match /schoolTimetables/{timetableId} {
+      allow read: if canReadTimetable(resource.data);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.sessionId is string
+          && request.resource.data.className is string
+          && request.resource.data.section is string
+          && request.resource.data.periods is list
+          && request.resource.data.days is list
+          && request.resource.data.status is string
+          && request.resource.data.parentUids is list);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.sessionId == resource.data.sessionId
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.section == resource.data.section
+          && request.resource.data.parentUids is list);
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    // TIMETABLE VERSIONS
+    match /timetableVersions/{versionId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanReadTimetable(resource.data)
+        || parentCanReadTimetable(resource.data);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.sessionId is string
+          && request.resource.data.className is string
+          && request.resource.data.parentUids is list);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId);
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    // TIMETABLE SUBSTITUTIONS
+    match /timetableSubstitutions/{substitutionId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanReadTimetable(resource.data)
+        || parentCanReadTimetable(resource.data);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.className is string
+          && request.resource.data.date is string);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId);
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    // ATTENDANCE RECORDS
+    match /attendanceRecords/{attendanceId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanReadAttendance(resource.data)
+        || parentCanReadAttendance(resource.data);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.date is string
+          && request.resource.data.className is string
+          && request.resource.data.status in ['Present', 'Absent', 'Leave', 'Half Day']
+          && attendanceStudentMatches(request.resource.data))
+        || (teacherCanReadAttendance(request.resource.data)
+          && request.resource.data.date is string
+          && request.resource.data.status in ['Present', 'Absent', 'Leave', 'Half Day']
+          && attendanceStudentMatches(request.resource.data));
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.date == resource.data.date
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.status in ['Present', 'Absent', 'Leave', 'Half Day']
+          && attendanceStudentMatches(request.resource.data))
+        || (teacherCanReadAttendance(resource.data)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.date == resource.data.date
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.status in ['Present', 'Absent', 'Leave', 'Half Day']
+          && attendanceStudentMatches(request.resource.data));
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    // SCHOOL EXAMS
+    match /schoolExams/{examId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanReadResults(resource.data);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.name is string
+          && request.resource.data.pattern is string
+          && request.resource.data.session is string
+          && request.resource.data.status in ['Draft', 'Active']);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId);
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    // EXAM MARKS
+    match /examMarks/{markId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanReadResults(resource.data)
+        || parentCanReadResultMark(resource.data);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.examId is string
+          && request.resource.data.studentId is string
+          && request.resource.data.className is string
+          && request.resource.data.subject is string
+          && request.resource.data.maximum is number
+          && request.resource.data.absent is bool)
+        || (teacherCanEnterResults(request.resource.data)
+          && validTeacherResultMark(request.resource.data));
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.examId == resource.data.examId
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.subject == resource.data.subject);
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    // STUDENT LEAVE APPLICATIONS
+    function parentCanReadStudentLeave(data) {
+      // Leave History is part of the Parent Portal. The parentUid and schoolId
+      // fields are constrained by the query; create rules validate that the
+      // application belongs to the parent's linked student. Avoid requiring
+      // className on legacy applications because admission/profile data may
+      // have been incomplete when the leave record was created.
+      return isParent()
+        && parentModuleView('Parent Portal')
+        && data.schoolId == userDoc().data.schoolId
+        && data.parentUid == request.auth.uid
+        && data.studentId is string;
+    }
+    function teacherCanReadStudentLeave(data) {
+      return teacherCanReadAttendance(data)
+        && data.schoolId == teacherDoc().data.schoolId
+        && data.className is string;
+    }
+    match /studentLeaveApplications/{applicationId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherCanReadStudentLeave(resource.data)
+        || parentCanReadStudentLeave(resource.data);
+      allow create: if parentCanReadStudentLeave(request.resource.data)
+        && request.resource.data.studentName is string
+        && request.resource.data.admissionNo is string
+        && request.resource.data.parentName is string
+        && request.resource.data.fromDate is string
+        && request.resource.data.toDate is string
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() > 0
+        && request.resource.data.reason.size() <= 1500
+        && request.resource.data.status == 'Pending'
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.keys().hasOnly([
+          'schoolId', 'studentId', 'studentName', 'admissionNo', 'className',
+          'section', 'parentUid', 'parentName', 'fromDate', 'toDate',
+          'reason', 'status', 'createdAt'
+        ]);
+      // School Admin can approve/reject/reset. Assigned teachers can edit only
+      // the reason text from the Attendance module; they cannot change status.
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.parentUid == resource.data.parentUid
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'reason', 'status', 'reviewedBy', 'reviewedAt', 'updatedAt', 'updatedBy'
+          ])
+          && request.resource.data.status in ['Pending', 'Approved', 'Rejected']
+          && (request.resource.data.reviewedBy == request.auth.uid
+            || (request.resource.data.status == 'Pending'
+              && request.resource.data.reviewedBy == ''
+              && request.resource.data.reviewedAt == null)))
+        || (teacherCanReadStudentLeave(resource.data)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.parentUid == resource.data.parentUid
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reason', 'updatedAt', 'updatedBy'])
+          && request.resource.data.reason is string
+          && request.resource.data.reason.size() <= 1500);
+      allow delete: if isSuperAdmin();
+    }
+    // TEACHER LEAVE APPLICATIONS
+    function teacherOwnsLeaveApplication(data) {
+      return teacherIsLinkedAndActive()
+        && data.schoolId == teacherDoc().data.schoolId
+        && data.teacherId == userDoc().data.teacherId;
+    }
+    match /teacherLeaveApplications/{applicationId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || teacherOwnsLeaveApplication(resource.data);
+      allow create: if teacherIsLinkedAndActive()
+        && request.resource.data.schoolId == teacherDoc().data.schoolId
+        && request.resource.data.teacherId == userDoc().data.teacherId
+        && request.resource.data.teacherName is string
+        && request.resource.data.employeeId is string
+        && request.resource.data.fromDate is string
+        && request.resource.data.toDate is string
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() > 0
+        && request.resource.data.status == 'Pending'
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.keys().hasOnly([
+          'schoolId', 'schoolName', 'teacherId', 'teacherName', 'employeeId',
+          'fromDate', 'toDate', 'reason', 'status', 'createdAt'
+        ]);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.teacherId == resource.data.teacherId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'reviewedBy', 'reviewedAt'
+          ])
+          && request.resource.data.status in ['Pending', 'Approved', 'Rejected']
+          && request.resource.data.reviewedBy == request.auth.uid);
+      allow delete: if isSuperAdmin();
+    }
+    // School-scoped permission configuration and append-only audit trail.
+    // Only the School Admin of this school or Super Admin may change role/user permissions.
+    match /schoolPermissions/{schoolId} {
+      // School Admin is the sole authority for role and individual-user
+      // permissions within its own active school. App Owner/Super Admin
+      // retains school lifecycle controls in the schools collection, but
+      // cannot silently override a school's permission assignments here.
+      allow read: if isSuperAdmin()
+        || (hasUser() && userDoc().data.schoolId == schoolId
+          && userDoc().data.role in ['schooladmin','teacher','parent','student']);
+      allow create, update: if isSchoolAdmin()
+        && userDoc().data.schoolId == schoolId
+        && schoolIsActive(schoolId);
+      allow delete: if false;
+    }
+    match /permissionAudit/{auditId} {
+      allow read: if isSuperAdmin()
+        || (hasUser() && userDoc().data.role == 'schooladmin'
+          && userDoc().data.schoolId == resource.data.schoolId);
+      allow create: if isSchoolAdmin()
+        && request.resource.data.schoolId == userDoc().data.schoolId
+        && request.resource.data.actorUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+    // ADMIT CARDS — School Admin manages cards; parents read only published cards for linked children.
+    match /admitCards/{admitCardId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || parentCanReadAdmitCard(resource.data);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.studentId is string
+          && exists(/databases/$(database)/documents/students/$(request.resource.data.studentId))
+          && get(/databases/$(database)/documents/students/$(request.resource.data.studentId)).data.schoolId == request.resource.data.schoolId);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.studentId == resource.data.studentId);
+      allow delete: if isSuperAdmin() || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    // HOMEWORK — parents can read only active assignments addressed to their
+    // linked parent UID and can submit work only for their own linked children.
+    match /homeworkAssignments/{assignmentId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || (isParent()
+          && parentModuleView('Homework')
+          && resource.data.schoolId == userDoc().data.schoolId
+          && resource.data.status == 'Active'
+          && resource.data.parentUids is list
+          && request.auth.uid in resource.data.parentUids);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.createdBy == request.auth.uid);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.createdBy == resource.data.createdBy);
+      allow delete: if isSuperAdmin() || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+    match /homeworkSubmissions/{submissionId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || (isParent()
+          && parentModuleView('Homework')
+          && resource.data.schoolId == userDoc().data.schoolId
+          && resource.data.parentUid == request.auth.uid);
+      allow create: if isSuperAdmin()
+        || (isParent()
+          && parentModuleView('Homework')
+          && request.resource.data.schoolId == userDoc().data.schoolId
+          && request.resource.data.parentUid == request.auth.uid
+          && request.resource.data.studentId is string
+          && exists(/databases/$(database)/documents/students/$(request.resource.data.studentId))
+          && get(/databases/$(database)/documents/students/$(request.resource.data.studentId)).data.schoolId == request.resource.data.schoolId
+          && get(/databases/$(database)/documents/students/$(request.resource.data.studentId)).data.parentUid == request.auth.uid
+          && request.resource.data.assignmentId is string
+          && exists(/databases/$(database)/documents/homeworkAssignments/$(request.resource.data.assignmentId))
+          && get(/databases/$(database)/documents/homeworkAssignments/$(request.resource.data.assignmentId)).data.schoolId == request.resource.data.schoolId
+          && get(/databases/$(database)/documents/homeworkAssignments/$(request.resource.data.assignmentId)).data.status == 'Active'
+          && get(/databases/$(database)/documents/homeworkAssignments/$(request.resource.data.assignmentId)).data.parentUids is list
+          && request.auth.uid in get(/databases/$(database)/documents/homeworkAssignments/$(request.resource.data.assignmentId)).data.parentUids);
+      allow update: if isSuperAdmin()
+        || (isParent()
+          && resource.data.schoolId == userDoc().data.schoolId
+          && resource.data.parentUid == request.auth.uid
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.parentUid == resource.data.parentUid
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.assignmentId == resource.data.assignmentId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'text', 'attachmentUrl', 'attachmentName', 'status', 'submittedAt', 'updatedAt'
+          ])
+          && request.resource.data.status == 'Submitted')
+        || (isSchoolAdmin()
+          && belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.parentUid == resource.data.parentUid
+          && request.resource.data.assignmentId == resource.data.assignmentId
+          && request.resource.data.status in ['Checked', 'Needs Correction']
+          && request.resource.data.checkedBy == request.auth.uid
+          && request.resource.data.checkedAt is timestamp
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'checkedBy', 'checkedByName', 'checkedAt'
+          ]));
+      allow delete: if isSuperAdmin();
+    }
+    // Existing Super Admin fallback — preserved.
+    match /{collection}/{document=**} {
+      allow read, write: if isSuperAdmin() && collection != 'schools';
+    }
+  }
+}
