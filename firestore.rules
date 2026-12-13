@@ -247,10 +247,15 @@ service cloud.firestore {
         && userDoc().data.teacherId in data.teacherIds;
     }
     function teacherCanReadHomeworkAssignedSubject(data) {
+      // A teacher with Homework Add permission must be able to load the
+      // assigned subject choices before creating an assignment. Keep the
+      // read restricted to this teacher's own school, assigned class and
+      // explicitly linked subject (teacherIds).
       return teacherIsUidLinkedAndActive()
         && data.schoolId == userDoc().data.schoolId
         && data.className is string
-        && teacherConfiguredPermission('Homework', 'View') == true
+        && (teacherConfiguredPermission('Homework', 'View') == true
+          || teacherConfiguredPermission('Homework', 'Add') == true)
         && teacherClassAccess(data.className)
         && data.teacherIds is list
         && userDoc().data.teacherId in data.teacherIds;
@@ -870,6 +875,15 @@ service cloud.firestore {
     match /academicSessions/{sessionId} {
       allow read: if isSuperAdmin()
         || belongsToMyActiveSchool(resource.data.schoolId)
+        || (teacherIsUidLinkedAndActive()
+          && teacherDoc().data.schoolId == resource.data.schoolId
+          && (teacherConfiguredPermission('Subjects & Syllabus', 'View') == true
+            || teacherConfiguredPermission('Homework', 'View') == true
+            || teacherConfiguredPermission('Homework', 'Add') == true
+            || teacherConfiguredPermission('Student Performance & Progress', 'View') == true
+            || teacherConfiguredPermission('Classes & Sections', 'View') == true
+            || teacherConfiguredPermission('Admission', 'View') == true
+            || teacherConfiguredPermission('Admission', 'Add') == true))
         || (homeworkTeacherModuleAccess()
           && teacherDoc().data.schoolId == resource.data.schoolId)
         || (teacherIsLinkedAndActive()
