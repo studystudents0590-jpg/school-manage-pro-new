@@ -38,14 +38,17 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   // Never start a parent query until that authenticated UID is available.
   if(isParent&&!uid){setAssignments([]);setLoading(true);setError('');return;}
   setAssignments([]);setError('');setLoading(true);
+  if(isTeacher&&!teacherClasses.length){setAssignments([]);setLoading(false);setError('Teacher profile mein assigned classes nahi mili hain. School Admin se class assignment check karwayein.');return;}
   const q=isParent
    ?query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId),where('parentUids','array-contains',uid),where('status','==','Active'))
-   :query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId));
+   :isTeacher
+    ?query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId),where('className','in',teacherClasses.slice(0,30)))
+    :query(collection(db,'homeworkAssignments'),where('schoolId','==',schoolId));
   return onSnapshot(q,s=>{
    setAssignments(s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)));
    setError('');setLoading(false);
   },e=>{setError('Homework assignments: '+err(e));setLoading(false);});
- },[schoolId,isParent,uid]);
+ },[schoolId,isParent,isTeacher,uid,teacherClasses.join('|')]);
  useEffect(()=>{if(!schoolId||!isTeacher)return;
   const q=query(collection(db,'teachers'),where('schoolId','==',schoolId));
   return onSnapshot(q,s=>setTeachers(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(err(e)));
@@ -68,9 +71,12 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
    });
    return ()=>unsubs.forEach(fn=>fn());
   }
-  const q=query(collection(db,'homeworkSubmissions'),where('schoolId','==',schoolId));
+  if(isTeacher&&!teacherClasses.length){setSubs([]);return;}
+  const q=isTeacher
+   ?query(collection(db,'homeworkSubmissions'),where('schoolId','==',schoolId),where('className','in',teacherClasses.slice(0,30)))
+   :query(collection(db,'homeworkSubmissions'),where('schoolId','==',schoolId));
   return onSnapshot(q,snap=>{setSubs(snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.submittedAt?.seconds||0)-(a.submittedAt?.seconds||0)));setError('');},e=>setError('Homework submissions: '+err(e)));
- },[schoolId,isParent,uid,students]);
+ },[schoolId,isParent,isTeacher,uid,students,teacherClasses.join('|')]);
  const visibleAssignments=useMemo(()=>{
   if(isParent)return assignments.filter(a=>linked.some(s=>s.className===a.className&&(a.section==='All Sections'||!a.section||s.section===a.section)));
   if(isTeacher)return assignments.filter(a=>(!teacherClasses.length||teacherClasses.includes(a.className))&&(!teacherSubjects.length||teacherSubjects.includes(a.subject)));
@@ -102,7 +108,10 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   setBusy(true);setError('');setNotice('');
   try{
    const file=document.getElementById('homework-assignment-file')?.files?.[0];
-   const rosterSnap=await getDocs(query(collection(db,'students'),where('schoolId','==',schoolId)));
+   const rosterQuery=isTeacher
+    ?query(collection(db,'students'),where('schoolId','==',schoolId),where('className','in',teacherClasses.slice(0,30)))
+    :query(collection(db,'students'),where('schoolId','==',schoolId));
+   const rosterSnap=await getDocs(rosterQuery);
    const roster=rosterSnap.docs.map(d=>({id:d.id,...d.data()}));
    const parentUids=[...new Set(roster.filter(st=>String(st.className||'').trim()===String(form.className||'').trim()&&(form.section==='All Sections'||!form.section||String(st.section||'').trim()===String(form.section||'').trim())&&st.parentUid).map(st=>st.parentUid))];
    const data={schoolId,schoolName:schoolName||profile?.schoolName||'',title:form.title.trim(),className:form.className,section:form.section,subject:form.subject,description:form.description.trim(),assignedDate:form.assignedDate,dueDate:form.dueDate,attachmentUrl:form.attachmentUrl||'',attachmentPath:editing?.attachmentPath||'',attachmentName:form.attachmentName||'',parentUids,createdBy:uid,createdByName:profile?.displayName||profile?.name||'School Staff',createdByRole:isTeacher?'teacher':'admin',updatedAt:serverTimestamp()};
