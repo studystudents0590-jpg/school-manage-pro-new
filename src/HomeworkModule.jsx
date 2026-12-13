@@ -23,15 +23,17 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   const all=getClassOptionsWithLegacy([...CLASS_LIST,...students.map(s=>s.className),...teacherClasses]);
   return isTeacher?all.filter(option=>teacherClasses.includes(option.value)):all;
  },[students,teacherClasses,isTeacher]);
- const subjects=useMemo(()=>{const rows=schoolSubjects.filter(x=>x.className===form.className&&(x.status||'Active')==='Active'&&(!activeSession||x.sessionId===activeSession.id||x.sessionName===activeSession.name));const names=[...new Set(rows.map(x=>String(x.subjectName||'').trim()).filter(Boolean))];return isTeacher&&teacherSubjects.length?names.filter(n=>teacherSubjects.includes(n)):names;},[schoolSubjects,form.className,activeSession,isTeacher,teacherSubjects]);
+ const subjects=useMemo(()=>{const rows=schoolSubjects.filter(x=>x.className===form.className&&(x.status||'Active')==='Active'&&(!activeSession||!x.sessionId&&!x.sessionName||x.sessionId===activeSession.id||x.sessionName===activeSession.name));return [...new Set(rows.map(x=>String(x.subjectName||'').trim()).filter(Boolean))];},[schoolSubjects,form.className,activeSession]);
  useEffect(()=>{if(!schoolId){setSchoolSubjects([]);setActiveSession(null);return;}
   if(isParent){setSchoolSubjects([]);setActiveSession(null);return;}
   if(isTeacher&&!teacherClasses.length){setSchoolSubjects([]);return;}
-  const subjectQuery=isTeacher?query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('className','in',teacherClasses.slice(0,30))):query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId));
+  const teacherId=profile?.teacherId||'';
+  if(isTeacher&&!teacherId){setSchoolSubjects([]);return;}
+  const subjectQuery=isTeacher?query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('className','in',teacherClasses.slice(0,30)),where('teacherIds','array-contains',teacherId)):query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId));
   const unSubjects=onSnapshot(subjectQuery,snap=>setSchoolSubjects(snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType)),e=>setError(err(e)));
   const unSessions=onSnapshot(query(collection(db,'academicSessions'),where('schoolId','==',schoolId)),snap=>{const rows=snap.docs.map(d=>({id:d.id,...d.data()}));setActiveSession(rows.find(x=>x.status==='Active')||rows[0]||null);},e=>setError(err(e)));
   return ()=>{unSubjects();unSessions();};
- },[schoolId,isTeacher,teacherClasses.join('|')]);
+ },[schoolId,isTeacher,teacherClasses.join('|'),profile?.teacherId]);
  useEffect(()=>{
   if(!schoolId){setAssignments([]);setLoading(false);return;}
   // Parent Portal passes the UID from App's onAuthStateChanged profile.
@@ -78,12 +80,25 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
    });
    return ()=>unsubs.forEach(fn=>fn());
   }
-  if(isTeacher&&!teacherClasses.length){setSubs([]);return;}
-  const q=isTeacher
-   ?query(collection(db,'homeworkSubmissions'),where('schoolId','==',schoolId),where('className','in',teacherClasses.slice(0,30)))
-   :query(collection(db,'homeworkSubmissions'),where('schoolId','==',schoolId));
+  if(isTeacher){
+   if(!teacherClasses.length){setSubs([]);return;}
+   const teacherAssignments=assignments.filter(a=>a.schoolId===schoolId&&teacherClasses.includes(a.className));
+   if(!teacherAssignments.length){setSubs([]);return;}
+   const rowsByAssignment=new Map();let active=true;
+   const unsubscribers=teacherAssignments.map(assignment=>{
+    const q=query(collection(db,'homeworkSubmissions'),where('schoolId','==',schoolId),where('assignmentId','==',assignment.id),where('className','==',assignment.className));
+    return onSnapshot(q,snap=>{
+     if(!active)return;
+     rowsByAssignment.set(assignment.id,snap.docs.map(d=>({id:d.id,...d.data()})));
+     setSubs([...rowsByAssignment.values()].flat().sort((a,b)=>(b.submittedAt?.seconds||0)-(a.submittedAt?.seconds||0)));
+     setError('');
+    },e=>{if(active)setError('Homework submissions: '+err(e));});
+   });
+   return ()=>{active=false;unsubscribers.forEach(unsubscribe=>unsubscribe());};
+  }
+  const q=query(collection(db,'homeworkSubmissions'),where('schoolId','==',schoolId));
   return onSnapshot(q,snap=>{setSubs(snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.submittedAt?.seconds||0)-(a.submittedAt?.seconds||0)));setError('');},e=>setError('Homework submissions: '+err(e)));
- },[schoolId,isParent,isTeacher,uid,students,teacherClasses.join('|')]);
+ },[schoolId,isParent,isTeacher,uid,students,assignments,teacherClasses.join('|')]);
  const visibleAssignments=useMemo(()=>{
   if(isParent)return assignments.filter(a=>linked.some(s=>s.className===a.className&&(a.section==='All Sections'||!a.section||s.section===a.section)));
   if(isTeacher)return assignments.filter(a=>(!teacherClasses.length||teacherClasses.includes(a.className))&&(!teacherSubjects.length||teacherSubjects.includes(a.subject)));
