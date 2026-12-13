@@ -17,10 +17,7 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
  const [form,setForm]=useState({title:'',className:'',section:'All Sections',subject:'',description:'',assignedDate:new Date().toISOString().slice(0,10),dueDate:'',attachmentUrl:'',attachmentName:''});
  const uid=auth.currentUser?.uid||authUid||'',isAdmin=profile?.role==='schooladmin'||profile?.role==='superadmin';
  const myTeacher=teachers.find(t=>t.id===profile?.teacherId)||profile||{};
- // Merge the linked teacher document with the authenticated profile. In some existing
- // teacher accounts the profile has the assigned classes while the linked document
- // snapshot may be missing/empty; using only the document hides every Class option.
- const teacherClasses=useMemo(()=>[...new Set([...split(myTeacher.classes),...split(profile?.classes)])],[myTeacher.classes,profile?.classes]);
+ const teacherClasses=useMemo(()=>split(myTeacher.classes),[myTeacher.classes]);
  // schoolSubjects.teacherIds is the authoritative subject assignment; the
  // teacher profile's legacy subjects array may be empty or out of date.
  const classOptions=useMemo(()=>{
@@ -35,15 +32,27 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
  useEffect(()=>{
   if(!schoolId||isParent){setSchoolSubjects([]);setActiveSession(null);return;}
   if(isTeacher&&(!profile?.teacherId||!teacherClasses.length||!form.className||!teacherClasses.includes(form.className))){setSchoolSubjects([]);return;}
-  // Teacher subject reads must be constrained by the explicit teacherIds
-  // assignment as well as school and class. Firestore Rules are not filters:
-  // without array-contains, the query can be denied even for assigned rows.
-  const subjectQuery=isTeacher
-   ?query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('className','==',form.className),where('teacherIds','array-contains',profile.teacherId))
-   :query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId));
-  const unSubjects=onSnapshot(subjectQuery,snap=>setSchoolSubjects(snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType)),e=>setError('Subjects: '+err(e)));
+  let unSubjects=[];
+  const mergeSubjectSnapshot=(snap)=>{
+   const incoming=snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType);
+   setSchoolSubjects(prev=>{
+    const merged=new Map(prev.map(x=>[x.id,x]));
+    incoming.forEach(x=>merged.set(x.id,x));
+    return [...merged.values()];
+   });
+  };
+  if(isTeacher){
+   // Current records normally link teacherIds; migrated records may instead
+   // contain teacherAuthUids. Each query is constrained to this school/class.
+   setSchoolSubjects([]);
+   const base=[where('schoolId','==',schoolId),where('className','==',form.className)];
+   unSubjects.push(onSnapshot(query(collection(db,'schoolSubjects'),...base,where('teacherIds','array-contains',profile.teacherId)),mergeSubjectSnapshot,e=>setError('Subjects (teacher assignment): '+err(e))));
+   unSubjects.push(onSnapshot(query(collection(db,'schoolSubjects'),...base,where('teacherAuthUids','array-contains',uid)),mergeSubjectSnapshot,e=>setError('Subjects (teacher login link): '+err(e))));
+  }else{
+   unSubjects.push(onSnapshot(query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId)),snap=>setSchoolSubjects(snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType)),e=>setError('Subjects: '+err(e))));
+  }
   const unSessions=onSnapshot(query(collection(db,'academicSessions'),where('schoolId','==',schoolId)),snap=>{const rows=snap.docs.map(d=>({id:d.id,...d.data()}));setActiveSession(rows.find(x=>x.status==='Active')||rows[0]||null);},e=>setError('Academic session: '+err(e)));
-  return ()=>{unSubjects();unSessions();};
+  return ()=>{unSubjects.forEach(fn=>fn());unSessions();};
  },[schoolId,isTeacher,isParent,profile?.teacherId,teacherClasses.join('|'),form.className]);
  useEffect(()=>{
   if(!schoolId){setAssignments([]);setLoading(false);return;}
@@ -221,7 +230,7 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
    <h3>{editing?'Edit Homework':'Create New Homework'}</h3>
    <label>Homework Title<input required style={field} value={form.title} onChange={e=>setForm(v=>({...v,title:e.target.value}))} placeholder="e.g. Chapter 3 – Exercise"/></label>
    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(170px,1fr))',gap:10}}>
-    <label>Class<select required style={field} value={form.className} onChange={e=>setForm(v=>({...v,className:e.target.value,subject:''}))}><option value="">{isTeacher&&!classOptions.length?'No assigned classes found':'Select Class'}</option>{classOptions.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}</select></label>
+    <label>Class<select required style={field} value={form.className} onChange={e=>setForm(v=>({...v,className:e.target.value,subject:''}))}><option value="">Select Class</option>{classOptions.map(c=><option key={c.value} value={c.value} disabled={isTeacher&&teacherClasses.length>0&&!teacherClasses.includes(c.value)}>{c.label}</option>)}</select></label>
     <label>Section<select style={field} value={form.section} onChange={e=>setForm(v=>({...v,section:e.target.value}))}><option>All Sections</option>{[...new Set(students.filter(s=>s.className===form.className).map(s=>s.section).filter(Boolean))].map(s=><option key={s}>{s}</option>)}</select></label>
     <label>Subject<select required style={field} value={form.subject} onChange={e=>setForm(v=>({...v,subject:e.target.value}))}><option value="">Select Subject</option>{subjects.map(s=><option key={s}>{s}</option>)}</select></label>
     <label>Assigned Date<input required type="date" style={field} value={form.assignedDate} onChange={e=>setForm(v=>({...v,assignedDate:e.target.value}))}/></label>
