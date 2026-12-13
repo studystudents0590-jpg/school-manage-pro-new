@@ -164,6 +164,18 @@ service cloud.firestore {
         && allowed
         && teacherClassAccess(className);
     }
+    // Homework uses UID-linked teacher identity (the same identity check as
+    // the app's direct-login flow), without changing other module permissions.
+    function homeworkTeacherCanPerform(action, className) {
+      return teacherIsUidLinkedAndActive()
+        && teacherConfiguredPermission('Homework', action) == true
+        && teacherClassAccess(className);
+    }
+    function homeworkTeacherModuleAccess() {
+      return teacherIsUidLinkedAndActive()
+        && (teacherConfiguredPermission('Homework', 'View') == true
+          || teacherConfiguredPermission('Homework', 'Add') == true);
+    }
     function teacherCanReadStudentAction(moduleName, action) {
       // This helper checks only the central permission grant. Identity, school
       // ownership and class scope are checked once by teacherCanReadStudent.
@@ -860,6 +872,8 @@ service cloud.firestore {
     match /academicSessions/{sessionId} {
       allow read: if isSuperAdmin()
         || belongsToMyActiveSchool(resource.data.schoolId)
+        || (homeworkTeacherModuleAccess()
+          && teacherDoc().data.schoolId == resource.data.schoolId)
         || (teacherIsLinkedAndActive()
           && teacherDoc().data.schoolId == resource.data.schoolId
           && teacherDoc().data.permissions is map
@@ -899,6 +913,8 @@ service cloud.firestore {
       allow read: if isSuperAdmin()
         || belongsToMyActiveSchool(resource.data.schoolId)
         || teacherCanReadAssignedSubject(resource.data)
+        || homeworkTeacherCanPerform('View', resource.data.className)
+        || homeworkTeacherCanPerform('Add', resource.data.className)
         || teacherCanEnterResults(resource.data)
         || teacherCanReadPerformanceSubject(resource.data);
       allow create: if isSuperAdmin()
@@ -1297,7 +1313,7 @@ service cloud.firestore {
     match /homeworkAssignments/{assignmentId} {
       allow read: if isSuperAdmin()
         || belongsToMyActiveSchool(resource.data.schoolId)
-        || (teacherCanPerform('Homework', 'View', resource.data.className)
+        || (homeworkTeacherCanPerform('View', resource.data.className)
           && resource.data.schoolId == userDoc().data.schoolId)
         || (isParent()
           && parentModuleView('Homework')
@@ -1308,7 +1324,7 @@ service cloud.firestore {
       allow create: if isSuperAdmin()
         || (belongsToMyActiveSchool(request.resource.data.schoolId)
           && request.resource.data.createdBy == request.auth.uid)
-        || (teacherCanPerform('Homework', 'Add', request.resource.data.className)
+        || (homeworkTeacherCanPerform('Add', request.resource.data.className)
           && request.resource.data.schoolId == userDoc().data.schoolId
           && request.resource.data.createdBy == request.auth.uid
           && request.resource.data.createdByRole == 'teacher'
@@ -1319,13 +1335,13 @@ service cloud.firestore {
         || (belongsToMyActiveSchool(resource.data.schoolId)
           && request.resource.data.schoolId == resource.data.schoolId
           && request.resource.data.createdBy == resource.data.createdBy)
-        || (teacherCanPerform('Homework', 'Edit', resource.data.className)
+        || (homeworkTeacherCanPerform('Edit', resource.data.className)
           && resource.data.schoolId == userDoc().data.schoolId
           && resource.data.createdBy == request.auth.uid
           && request.resource.data.schoolId == resource.data.schoolId
           && request.resource.data.className == resource.data.className
           && request.resource.data.createdBy == resource.data.createdBy)
-        || (teacherCanPerform('Homework', 'Add', resource.data.className)
+        || (homeworkTeacherCanPerform('Add', resource.data.className)
           && resource.data.schoolId == userDoc().data.schoolId
           && resource.data.createdBy == request.auth.uid
           && request.resource.data.schoolId == resource.data.schoolId
@@ -1339,7 +1355,7 @@ service cloud.firestore {
     match /homeworkSubmissions/{submissionId} {
       allow read: if isSuperAdmin()
         || belongsToMyActiveSchool(resource.data.schoolId)
-        || (teacherCanPerform('Homework', 'View', resource.data.className)
+        || (homeworkTeacherCanPerform('View', resource.data.className)
           && resource.data.schoolId == userDoc().data.schoolId)
         || (isParent()
           && parentModuleView('Homework')
@@ -1384,7 +1400,7 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'status', 'checkedBy', 'checkedByName', 'checkedAt'
           ]))
-        || (teacherCanPerform('Homework', 'Edit', resource.data.className)
+        || (homeworkTeacherCanPerform('Edit', resource.data.className)
           && resource.data.schoolId == userDoc().data.schoolId
           && request.resource.data.schoolId == resource.data.schoolId
           && request.resource.data.studentId == resource.data.studentId
