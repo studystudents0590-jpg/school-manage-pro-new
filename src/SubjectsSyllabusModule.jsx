@@ -17,13 +17,14 @@ const blankSubject={className:'',subjectName:'',subjectCode:'',type:'Theory',com
 const blankChapter=()=>({title:'',topics:'',objective:'',status:'Pending'});
 const perms=['View','Create','Edit','Delete'];
 
-export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTeacher=false,onBack}){
+export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTeacher=false,teacherAccess=null,onBack}){
  const isAdmin=!isTeacher && ['schooladmin','superadmin'].includes(profile?.role);
- const p=profile?.permissions||{};
- const canView=!isTeacher || (p['Subjects & Syllabus']===true && p['Syllabus: View']===true);
- const canCreate=isAdmin || (p['Subjects & Syllabus']===true && p['Syllabus: Create']===true);
- const canEdit=isAdmin || (p['Subjects & Syllabus']===true && p['Syllabus: Edit']===true);
- const canDelete=isAdmin || (p['Subjects & Syllabus']===true && p['Syllabus: Delete']===true);
+ // Teacher access is resolved centrally in App.jsx from schoolPermissions.
+ // Do not read the legacy profile.permissions object for teacher accounts.
+ const canView=!isTeacher || teacherAccess?.view===true;
+ const canCreate=isAdmin || (isTeacher && teacherAccess?.create===true);
+ const canEdit=isAdmin || (isTeacher && teacherAccess?.edit===true);
+ const canDelete=isAdmin || (isTeacher && teacherAccess?.delete===true);
  const assignedClasses=Array.isArray(profile?.classes)?profile.classes:[];
  const assignedSubjects=Array.isArray(profile?.subjects)?profile.subjects:[];
  const [sessions,setSessions]=useState([]),[classes,setClasses]=useState([]),[teachers,setTeachers]=useState([]),[subjects,setSubjects]=useState([]),[plans,setPlans]=useState([]);
