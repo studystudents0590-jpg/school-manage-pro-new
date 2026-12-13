@@ -31,29 +31,37 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
  },[schoolSubjects,form.className,activeSession]);
  useEffect(()=>{
   if(!schoolId||isParent){setSchoolSubjects([]);setActiveSession(null);return;}
-  if(isTeacher&&(!profile?.teacherId||!teacherClasses.length||!form.className||!teacherClasses.includes(form.className))){setSchoolSubjects([]);return;}
+  const teacherId=profile?.teacherId||myTeacher?.id||'';
+  if(isTeacher&&(!teacherId||!teacherClasses.length||!form.className||!teacherClasses.includes(form.className))){setSchoolSubjects([]);return;}
   let unSubjects=[];
-  const mergeSubjectSnapshot=(snap)=>{
-   const incoming=snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType);
-   setSchoolSubjects(prev=>{
-    const merged=new Map(prev.map(x=>[x.id,x]));
-    incoming.forEach(x=>merged.set(x.id,x));
-    return [...merged.values()];
-   });
-  };
+  const unSessions=onSnapshot(query(collection(db,'academicSessions'),where('schoolId','==',schoolId)),snap=>{
+   const rows=snap.docs.map(d=>({id:d.id,...d.data()}));
+   setActiveSession(rows.find(x=>x.status==='Active')||rows[0]||null);
+  },e=>setError('Academic session: '+err(e)));
   if(isTeacher){
-   // Current records normally link teacherIds; migrated records may instead
-   // contain teacherAuthUids. Each query is constrained to this school/class.
-   setSchoolSubjects([]);
-   const base=[where('schoolId','==',schoolId),where('className','==',form.className)];
-   unSubjects.push(onSnapshot(query(collection(db,'schoolSubjects'),...base,where('teacherIds','array-contains',profile.teacherId)),mergeSubjectSnapshot,e=>setError('Subjects (teacher assignment): '+err(e))));
-   unSubjects.push(onSnapshot(query(collection(db,'schoolSubjects'),...base,where('teacherAuthUids','array-contains',uid)),mergeSubjectSnapshot,e=>setError('Subjects (teacher login link): '+err(e))));
+   // Read only this school + the selected assigned class. Firestore Rules
+   // authorize this class-scoped query through Homework View/Add permission.
+   // Then keep only subjects explicitly assigned to this teacher in the UI.
+   // This avoids relying on one possibly stale teacherIds array query when
+   // migrated records are linked through teacherAuthUids instead.
+   const qSubjects=query(collection(db,'schoolSubjects'),
+    where('schoolId','==',schoolId),where('className','==',form.className));
+   unSubjects.push(onSnapshot(qSubjects,snap=>{
+    const rows=snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType);
+    const assigned=rows.filter(x=>
+     (Array.isArray(x.teacherIds)&&x.teacherIds.includes(teacherId)) ||
+     (Array.isArray(x.teacherAuthUids)&&x.teacherAuthUids.includes(uid))
+    );
+    setSchoolSubjects(assigned);
+    setError('');
+   },e=>setError('Subjects for '+form.className+': '+err(e))));
   }else{
-   unSubjects.push(onSnapshot(query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId)),snap=>setSchoolSubjects(snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType)),e=>setError('Subjects: '+err(e))));
+   unSubjects.push(onSnapshot(query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId)),snap=>{
+    setSchoolSubjects(snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType));
+   },e=>setError('Subjects: '+err(e))));
   }
-  const unSessions=onSnapshot(query(collection(db,'academicSessions'),where('schoolId','==',schoolId)),snap=>{const rows=snap.docs.map(d=>({id:d.id,...d.data()}));setActiveSession(rows.find(x=>x.status==='Active')||rows[0]||null);},e=>setError('Academic session: '+err(e)));
   return ()=>{unSubjects.forEach(fn=>fn());unSessions();};
- },[schoolId,isTeacher,isParent,profile?.teacherId,teacherClasses.join('|'),form.className]);
+ },[schoolId,isTeacher,isParent,profile?.teacherId,myTeacher?.id,uid,teacherClasses.join('|'),form.className]);
  useEffect(()=>{
   if(!schoolId){setAssignments([]);setLoading(false);return;}
   // Parent Portal passes the UID from App's onAuthStateChanged profile.
