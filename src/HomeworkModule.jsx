@@ -122,9 +122,12 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
  },[schoolId,isParent,isTeacher,uid,students,teacherClasses.join('|'),assignments.map(a=>`${a.id}:${a.className}`).join('|')]);
  const visibleAssignments=useMemo(()=>{
   if(isParent)return assignments.filter(a=>linked.some(s=>s.className===a.className&&(a.section==='All Sections'||!a.section||s.section===a.section)));
-  if(isTeacher)return assignments.filter(a=>(!teacherClasses.length||teacherClasses.includes(a.className))&&(!teacherSubjects.length||teacherSubjects.includes(a.subject)));
+  // The teacher listener is already queried once per assigned class.
+  // Do not apply a second subject filter here: teacherSubjects was never
+  // defined, and subject rows are loaded only after a class is selected.
+  if(isTeacher)return assignments.filter(a=>teacherClasses.includes(a.className));
   return assignments;
- },[assignments,linked,isParent,isTeacher,teacherClasses,teacherSubjects]);
+ },[assignments,linked,isParent,isTeacher,teacherClasses]);
  useEffect(()=>{if(form.subject&&!subjects.includes(form.subject))setForm(v=>({...v,subject:''}));},[subjects,form.subject]);
  const reset=()=>{setEditing(null);setForm({title:'',className:'',section:'All Sections',subject:'',description:'',assignedDate:new Date().toISOString().slice(0,10),dueDate:'',attachmentUrl:'',attachmentName:''});};
  const upload=async(file,folder)=>{
@@ -147,7 +150,7 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   if(!form.title.trim()||!form.className||!form.subject||!form.description.trim()||!form.dueDate)return setError('Please fill all required homework details.');
   if(form.dueDate<form.assignedDate)return setError('Submission date cannot be earlier than assigned date.');
   if(isTeacher&&teacherClasses.length&&!teacherClasses.includes(form.className))return setError('You can assign homework only to your assigned classes.');
-  if(isTeacher&&teacherSubjects.length&&!teacherSubjects.includes(form.subject))return setError('You can assign homework only for your assigned subjects.');
+  if(isTeacher&&!subjects.includes(form.subject))return setError('You can assign homework only for your assigned subjects in this class.');
   setBusy(true);setError('');setNotice('');
   try{
    const file=document.getElementById('homework-assignment-file')?.files?.[0];
@@ -181,7 +184,7 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   try{
    let attachment={url:'',name:''};if(submissionFile)attachment=await upload(submissionFile,`submissions/${selected.id}/${child.id}`);
    const old=subs.find(x=>x.assignmentId===selected.id&&x.studentId===child.id);
-   const data={schoolId,assignmentId:selected.id,assignmentTitle:selected.title,studentId:child.id,studentName:child.name||'',admissionNo:child.admissionNo||'',className:child.className||'',section:child.section||'',parentUid:uid,text:submissionText.trim(),attachmentUrl:'',attachmentPath:attachment.path||'',attachmentName:attachment.name,status:'Submitted',submittedAt:serverTimestamp(),updatedAt:serverTimestamp()};
+   const data={schoolId,assignmentId:selected.id,assignmentTitle:selected.title,studentId:child.id,studentName:child.name||'',admissionNo:child.admissionNo||'',className:child.className||'',section:child.section||'',parentUid:uid,text:submissionText.trim(),attachmentUrl:'',attachmentPath:attachment.path||old?.attachmentPath||'',attachmentName:attachment.name||old?.attachmentName||'',status:'Submitted',submittedAt:serverTimestamp(),updatedAt:serverTimestamp()};
    if(old)await updateDoc(doc(db,'homeworkSubmissions',old.id),data);else await addDoc(collection(db,'homeworkSubmissions'),data);
    setNotice('Homework submitted successfully.');setSelected(null);setSubmissionText('');setSubmissionFile(null);
   }catch(e){setError('Submission failed: '+err(e));}finally{setBusy(false);}
