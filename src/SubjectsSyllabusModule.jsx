@@ -58,15 +58,26 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
   // Firestore Rules require school-scoped reads. An unfiltered admin query
   // is rejected because Rules are not client-side filters; keep the schoolId
   // constraint for BOTH admin and teacher listeners.
-  const qs=isTeacher
-   ?query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('teacherIds','array-contains',teacherId))
-   :query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId));
-  const unsubscribe=onSnapshot(qs,snap=>{
-   const next=snap.docs.map(d=>({id:d.id,...d.data()}));
-   setSubjects(next);
-   if(!isTeacher){setError('');}
+  if(isTeacher){
+   // Each listener is constrained to one assigned class. Firestore Rules
+   // are not filters and need className in the query to prove class access.
+   const rowsByClass=new Map();
+   const unsubscribers=classList.map(assignedClass=>onSnapshot(
+    query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('className','==',assignedClass),where('teacherIds','array-contains',teacherId)),
+    snap=>{
+     rowsByClass.set(assignedClass,snap.docs.map(d=>({id:d.id,...d.data()})));
+     setSubjects([...new Map([...rowsByClass.values()].flat().map(row=>[row.id,row])).values()]);
+     setError('');
+    },
+    e=>setError(`Subject assignment query (${assignedClass}): ${errText(e)}`)
+   ));
+   return ()=>unsubscribers.forEach(unsubscribe=>unsubscribe());
+  }
+  const qs=query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId));
+  return onSnapshot(qs,snap=>{
+   setSubjects(snap.docs.map(d=>({id:d.id,...d.data()})));
+   setError('');
   },e=>setError(`Subject assignment query: ${errText(e)}`));
-  return ()=>unsubscribe();
  },[schoolId,sessionId,isTeacher,(assignedClasses||[]).join('|'),profile?.teacherId]);
 
  // Teacher reads only syllabus plans assigned to their Teacher record ID.
