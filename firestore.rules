@@ -234,30 +234,45 @@ service cloud.firestore {
           || teacherCanPerform('Admission', 'Add', classData.className))
         && classData.schoolId == teacherDoc().data.schoolId;
     }
-    // Subjects & Syllabus permissions use the same central schoolPermissions
-    // source as the teacher UI. Queries remain school-, class- and teacher-scoped.
     function teacherHasSyllabusModule() {
       return teacherIsUidLinkedAndActive()
         && teacherConfiguredPermission('Subjects & Syllabus', 'View') == true;
     }
+    // The schoolSubjects assignment (teacherIds) is the authoritative
+    // subject-level scope. The query also constrains schoolId and teacherIds.
     function teacherCanReadAssignedSubject(data) {
       return teacherHasSyllabusModule()
         && data.schoolId == userDoc().data.schoolId
+        && data.teacherIds is list
+        && userDoc().data.teacherId in data.teacherIds;
+    }
+    function teacherCanReadHomeworkAssignedSubject(data) {
+      return teacherIsUidLinkedAndActive()
+        && data.schoolId == userDoc().data.schoolId
+        && data.className is string
+        && teacherConfiguredPermission('Homework', 'View') == true
         && teacherClassAccess(data.className)
         && data.teacherIds is list
         && userDoc().data.teacherId in data.teacherIds;
     }
+    // A syllabus plan is readable only when its linked subject is assigned
+    // to this teacher in the same school/session/class.
     function teacherCanReadSyllabus(data) {
       return teacherHasSyllabusModule()
         && data.schoolId == userDoc().data.schoolId
-        && teacherClassAccess(data.className)
-        && data.teacherIds is list
-        && userDoc().data.teacherId in data.teacherIds;
+        && data.subjectId is string
+        && exists(/databases/$(database)/documents/schoolSubjects/$(data.subjectId))
+        && get(/databases/$(database)/documents/schoolSubjects/$(data.subjectId)).data.schoolId == data.schoolId
+        && get(/databases/$(database)/documents/schoolSubjects/$(data.subjectId)).data.sessionId == data.sessionId
+        && get(/databases/$(database)/documents/schoolSubjects/$(data.subjectId)).data.className == data.className
+        && get(/databases/$(database)/documents/schoolSubjects/$(data.subjectId)).data.teacherIds is list
+        && userDoc().data.teacherId in get(/databases/$(database)/documents/schoolSubjects/$(data.subjectId)).data.teacherIds;
     }
     function teacherCanCreateSyllabus(data) {
-      return teacherIsUidLinkedAndActive()
+      return teacherHasSyllabusModule()
         && teacherConfiguredPermission('Subjects & Syllabus', 'Add') == true
-        && data.schoolId == userDoc().data.schoolId
+        && data.schoolId == teacherDoc().data.schoolId
+        && data.className is string
         && teacherClassAccess(data.className)
         && data.subjectId is string
         && exists(/databases/$(database)/documents/schoolSubjects/$(data.subjectId))
@@ -857,13 +872,16 @@ service cloud.firestore {
         || belongsToMyActiveSchool(resource.data.schoolId)
         || (homeworkTeacherModuleAccess()
           && teacherDoc().data.schoolId == resource.data.schoolId)
-        || (teacherIsUidLinkedAndActive()
+        || (teacherIsLinkedAndActive()
           && teacherDoc().data.schoolId == resource.data.schoolId
-          && (teacherConfiguredPermission('Classes & Sections', 'View') == true
-            || teacherConfiguredPermission('Subjects & Syllabus', 'View') == true
-            || teacherConfiguredPermission('Student Performance & Progress', 'View') == true
-            || teacherConfiguredPermission('Admission', 'View') == true
-            || teacherConfiguredPermission('Admission', 'Add') == true));
+          && teacherDoc().data.permissions is map
+          && (teacherDoc().data.permissions['Classes & Sections'] == true
+            || (teacherDoc().data.permissions['Subjects & Syllabus'] == true
+              && teacherDoc().data.permissions['Syllabus: View'] == true)
+            || teacherDoc().data.permissions['Student Performance & Progress'] == true
+            || teacherDoc().data.permissions.get('Admission', false) == true
+            || teacherDoc().data.permissions.get('Admission: View', false) == true
+            || teacherDoc().data.permissions.get('Admission: Add', false) == true));
       allow create: if isSuperAdmin()
         || (belongsToMyActiveSchool(request.resource.data.schoolId)
           && request.resource.data.schoolId == mySchoolId());
@@ -893,6 +911,7 @@ service cloud.firestore {
       allow read: if isSuperAdmin()
         || belongsToMyActiveSchool(resource.data.schoolId)
         || teacherCanReadAssignedSubject(resource.data)
+        || teacherCanReadHomeworkAssignedSubject(resource.data)
         || homeworkTeacherCanPerform('View', resource.data.className)
         || homeworkTeacherCanPerform('Add', resource.data.className)
         || teacherCanEnterResults(resource.data)
@@ -1294,7 +1313,9 @@ service cloud.firestore {
       return homeworkTeacherCanPerform('View', data.className)
         && data.schoolId == userDoc().data.schoolId
         && data.assignmentId is string
-        && data.className is string;
+        && exists(/databases/$(database)/documents/homeworkAssignments/$(data.assignmentId))
+        && get(/databases/$(database)/documents/homeworkAssignments/$(data.assignmentId)).data.schoolId == data.schoolId
+        && get(/databases/$(database)/documents/homeworkAssignments/$(data.assignmentId)).data.className == data.className;
     }
     // HOMEWORK — parents can read only active assignments addressed to their
     // linked parent UID and can submit work only for their own linked children.
@@ -1325,6 +1346,7 @@ service cloud.firestore {
           && request.resource.data.createdBy == resource.data.createdBy)
         || (homeworkTeacherCanPerform('Edit', resource.data.className)
           && resource.data.schoolId == userDoc().data.schoolId
+          && resource.data.createdBy == request.auth.uid
           && request.resource.data.schoolId == resource.data.schoolId
           && request.resource.data.className == resource.data.className
           && request.resource.data.createdBy == resource.data.createdBy)
