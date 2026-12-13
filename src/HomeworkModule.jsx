@@ -39,22 +39,24 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
    setActiveSession(rows.find(x=>x.status==='Active')||rows[0]||null);
   },e=>setError('Academic session: '+err(e)));
   if(isTeacher){
-   // Read only this school + the selected assigned class. Firestore Rules
-   // authorize this class-scoped query through Homework View/Add permission.
-   // Then keep only subjects explicitly assigned to this teacher in the UI.
-   // This avoids relying on one possibly stale teacherIds array query when
-   // migrated records are linked through teacherAuthUids instead.
-   const qSubjects=query(collection(db,'schoolSubjects'),
-    where('schoolId','==',schoolId),where('className','==',form.className));
+   // IMPORTANT: Firestore Rules are not filters. The old schoolId+className
+   // query could not prove the teacherIds assignment and was denied/returned
+   // no usable rows. Query the exact subject assignment that the Admin UI
+   // writes, together with the school and selected class. A matching composite
+   // index is already present in firestore.indexes.json.
+   const qSubjects=query(
+    collection(db,'schoolSubjects'),
+    where('schoolId','==',schoolId),
+    where('teacherIds','array-contains',teacherId),
+    where('className','==',form.className)
+   );
    unSubjects.push(onSnapshot(qSubjects,snap=>{
-    const rows=snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType);
-    const assigned=rows.filter(x=>
-     (Array.isArray(x.teacherIds)&&x.teacherIds.includes(teacherId)) ||
-     (Array.isArray(x.teacherAuthUids)&&x.teacherAuthUids.includes(uid))
+    const rows=snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>
+     !x.configType && (x.status||'Active')==='Active'
     );
-    setSchoolSubjects(assigned);
+    setSchoolSubjects(rows);
     setError('');
-   },e=>setError('Subjects for '+form.className+': '+err(e))));
+   },e=>setError('Assigned subjects for '+form.className+': '+err(e))));
   }else{
    unSubjects.push(onSnapshot(query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId)),snap=>{
     setSchoolSubjects(snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType));
