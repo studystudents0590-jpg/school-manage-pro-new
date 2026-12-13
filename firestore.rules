@@ -1308,6 +1308,16 @@ service cloud.firestore {
           && request.resource.data.studentId == resource.data.studentId);
       allow delete: if isSuperAdmin() || belongsToMyActiveSchool(resource.data.schoolId);
     }
+    // Teacher submission reads are tied to a real assignment in the same
+    // school and class, and still require the central Homework: View grant.
+    function homeworkTeacherCanReadSubmission(data) {
+      return homeworkTeacherCanPerform('View', data.className)
+        && data.schoolId == userDoc().data.schoolId
+        && data.assignmentId is string
+        && exists(/databases/$(database)/documents/homeworkAssignments/$(data.assignmentId))
+        && get(/databases/$(database)/documents/homeworkAssignments/$(data.assignmentId)).data.schoolId == data.schoolId
+        && get(/databases/$(database)/documents/homeworkAssignments/$(data.assignmentId)).data.className == data.className;
+    }
     // HOMEWORK — parents can read only active assignments addressed to their
     // linked parent UID and can submit work only for their own linked children.
     match /homeworkAssignments/{assignmentId} {
@@ -1355,8 +1365,7 @@ service cloud.firestore {
     match /homeworkSubmissions/{submissionId} {
       allow read: if isSuperAdmin()
         || belongsToMyActiveSchool(resource.data.schoolId)
-        || (homeworkTeacherCanPerform('View', resource.data.className)
-          && resource.data.schoolId == userDoc().data.schoolId)
+        || homeworkTeacherCanReadSubmission(resource.data)
         || (isParent()
           && parentModuleView('Homework')
           && resource.data.schoolId == userDoc().data.schoolId
