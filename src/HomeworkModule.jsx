@@ -17,7 +17,10 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
  const [form,setForm]=useState({title:'',className:'',section:'All Sections',subject:'',description:'',assignedDate:new Date().toISOString().slice(0,10),dueDate:'',attachmentUrl:'',attachmentName:''});
  const uid=auth.currentUser?.uid||authUid||'',isAdmin=profile?.role==='schooladmin'||profile?.role==='superadmin';
  const myTeacher=teachers.find(t=>t.id===profile?.teacherId)||profile||{};
- const teacherClasses=useMemo(()=>split(myTeacher.classes),[myTeacher.classes]);
+ // Merge the linked teacher document with the authenticated profile. In some existing
+ // teacher accounts the profile has the assigned classes while the linked document
+ // snapshot may be missing/empty; using only the document hides every Class option.
+ const teacherClasses=useMemo(()=>[...new Set([...split(myTeacher.classes),...split(profile?.classes)])],[myTeacher.classes,profile?.classes]);
  // schoolSubjects.teacherIds is the authoritative subject assignment; the
  // teacher profile's legacy subjects array may be empty or out of date.
  const classOptions=useMemo(()=>{
@@ -218,7 +221,7 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
    <h3>{editing?'Edit Homework':'Create New Homework'}</h3>
    <label>Homework Title<input required style={field} value={form.title} onChange={e=>setForm(v=>({...v,title:e.target.value}))} placeholder="e.g. Chapter 3 – Exercise"/></label>
    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(170px,1fr))',gap:10}}>
-    <label>Class<select required style={field} value={form.className} onChange={e=>setForm(v=>({...v,className:e.target.value,subject:''}))}><option value="">Select Class</option>{classOptions.map(c=><option key={c.value} value={c.value} disabled={isTeacher&&teacherClasses.length>0&&!teacherClasses.includes(c.value)}>{c.label}</option>)}</select></label>
+    <label>Class<select required style={field} value={form.className} onChange={e=>setForm(v=>({...v,className:e.target.value,subject:''}))}><option value="">{isTeacher&&!classOptions.length?'No assigned classes found':'Select Class'}</option>{classOptions.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}</select></label>
     <label>Section<select style={field} value={form.section} onChange={e=>setForm(v=>({...v,section:e.target.value}))}><option>All Sections</option>{[...new Set(students.filter(s=>s.className===form.className).map(s=>s.section).filter(Boolean))].map(s=><option key={s}>{s}</option>)}</select></label>
     <label>Subject<select required style={field} value={form.subject} onChange={e=>setForm(v=>({...v,subject:e.target.value}))}><option value="">Select Subject</option>{subjects.map(s=><option key={s}>{s}</option>)}</select></label>
     <label>Assigned Date<input required type="date" style={field} value={form.assignedDate} onChange={e=>setForm(v=>({...v,assignedDate:e.target.value}))}/></label>
