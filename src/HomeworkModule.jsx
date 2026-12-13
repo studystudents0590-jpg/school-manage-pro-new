@@ -84,7 +84,14 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   const safe=file.name.replace(/[^a-z0-9._-]/gi,'_');
   const path=`homework/${schoolId}/${folder}/${Date.now()}_${safe}`;
   const result=await uploadBytes(ref(storage,path),file);
-  return {url:await getDownloadURL(result.ref),name:file.name,path};
+  return {name:file.name,path};
+ };
+ const openAttachment=async(path,legacyUrl='')=>{
+  try{
+   const url=path?await getDownloadURL(ref(storage,path)):legacyUrl;
+   if(!url)throw new Error('Attachment is not available.');
+   window.open(url,'_blank','noopener,noreferrer');
+  }catch(e){setError('Attachment open nahi hua: '+err(e));}
  };
  const saveAssignment=async e=>{
   e.preventDefault();if(!schoolId)return setError('Select a school first.');
@@ -94,15 +101,18 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   if(isTeacher&&teacherSubjects.length&&!teacherSubjects.includes(form.subject))return setError('You can assign homework only for your assigned subjects.');
   setBusy(true);setError('');setNotice('');
   try{
-   let attachment={url:form.attachmentUrl||'',name:form.attachmentName||''};
    const file=document.getElementById('homework-assignment-file')?.files?.[0];
-   if(file)attachment=await upload(file,'assignments');
    const rosterSnap=await getDocs(query(collection(db,'students'),where('schoolId','==',schoolId)));
    const roster=rosterSnap.docs.map(d=>({id:d.id,...d.data()}));
    const parentUids=[...new Set(roster.filter(st=>String(st.className||'').trim()===String(form.className||'').trim()&&(form.section==='All Sections'||!form.section||String(st.section||'').trim()===String(form.section||'').trim())&&st.parentUid).map(st=>st.parentUid))];
-   const data={schoolId,schoolName:schoolName||profile?.schoolName||'',title:form.title.trim(),className:form.className,section:form.section,subject:form.subject,description:form.description.trim(),assignedDate:form.assignedDate,dueDate:form.dueDate,attachmentUrl:attachment.url,attachmentName:attachment.name,parentUids,createdBy:uid,createdByName:profile?.displayName||profile?.name||'School Staff',createdByRole:isTeacher?'teacher':'admin',updatedAt:serverTimestamp()};
-   if(editing)await updateDoc(doc(db,'homeworkAssignments',editing.id),data);
-   else await addDoc(collection(db,'homeworkAssignments'),{...data,status:'Active',createdAt:serverTimestamp()});
+   const data={schoolId,schoolName:schoolName||profile?.schoolName||'',title:form.title.trim(),className:form.className,section:form.section,subject:form.subject,description:form.description.trim(),assignedDate:form.assignedDate,dueDate:form.dueDate,attachmentUrl:form.attachmentUrl||'',attachmentPath:editing?.attachmentPath||'',attachmentName:form.attachmentName||'',parentUids,createdBy:uid,createdByName:profile?.displayName||profile?.name||'School Staff',createdByRole:isTeacher?'teacher':'admin',updatedAt:serverTimestamp()};
+   let assignmentId=editing?.id;
+   if(editing)await updateDoc(doc(db,'homeworkAssignments',assignmentId),data);
+   else {const created=await addDoc(collection(db,'homeworkAssignments'),{...data,status:'Active',createdAt:serverTimestamp()});assignmentId=created.id;}
+   if(file){
+    const attachment=await upload(file,`assignments/${assignmentId}`);
+    await updateDoc(doc(db,'homeworkAssignments',assignmentId),{attachmentPath:attachment.path,attachmentUrl:'',attachmentName:attachment.name,updatedAt:serverTimestamp()});
+   }
    setNotice(editing?'Homework updated.':'Homework assigned successfully.');reset();setTab('Assignments');
   }catch(e){setError('Homework save nahi hua: '+err(e));}finally{setBusy(false);}
  };
@@ -117,9 +127,9 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   if(!child)return setError('Linked student record not found.');
   setBusy(true);setError('');setNotice('');
   try{
-   let attachment={url:'',name:''};if(submissionFile)attachment=await upload(submissionFile,`submissions/${selected.id}`);
+   let attachment={url:'',name:''};if(submissionFile)attachment=await upload(submissionFile,`submissions/${selected.id}/${child.id}`);
    const old=subs.find(x=>x.assignmentId===selected.id&&x.studentId===child.id);
-   const data={schoolId,assignmentId:selected.id,assignmentTitle:selected.title,studentId:child.id,studentName:child.name||'',admissionNo:child.admissionNo||'',className:child.className||'',section:child.section||'',parentUid:uid,text:submissionText.trim(),attachmentUrl:attachment.url,attachmentName:attachment.name,status:'Submitted',submittedAt:serverTimestamp(),updatedAt:serverTimestamp()};
+   const data={schoolId,assignmentId:selected.id,assignmentTitle:selected.title,studentId:child.id,studentName:child.name||'',admissionNo:child.admissionNo||'',className:child.className||'',section:child.section||'',parentUid:uid,text:submissionText.trim(),attachmentUrl:'',attachmentPath:attachment.path||'',attachmentName:attachment.name,status:'Submitted',submittedAt:serverTimestamp(),updatedAt:serverTimestamp()};
    if(old)await updateDoc(doc(db,'homeworkSubmissions',old.id),data);else await addDoc(collection(db,'homeworkSubmissions'),data);
    setNotice('Homework submitted successfully.');setSelected(null);setSubmissionText('');setSubmissionFile(null);
   }catch(e){setError('Submission failed: '+err(e));}finally{setBusy(false);}
@@ -132,7 +142,7 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   <div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap'}}><div><span style={{fontSize:12,color:'#64748b'}}>{getClassLabel(a.className)} · {a.section||'All Sections'} · {a.subject}</span><h3 style={{margin:'5px 0'}}>{a.title}</h3></div><span style={{fontSize:12,fontWeight:700,color:a.status==='Active'?'#047857':'#64748b'}}>{a.status||'Active'}</span></div>
   <p style={{whiteSpace:'pre-wrap',margin:'8px 0'}}>{a.description}</p>
   <div style={{fontSize:13,color:'#64748b'}}>Assigned: {a.assignedDate||'—'} · Submit by: <b>{a.dueDate||'—'}</b></div>
-  {a.attachmentUrl&&<p><a href={a.attachmentUrl} target="_blank" rel="noreferrer">📎 {a.attachmentName||'Open attachment'}</a></p>}
+  {(a.attachmentPath||a.attachmentUrl)&&<p><button type="button" style={soft} onClick={()=>openAttachment(a.attachmentPath,a.attachmentUrl)}>📎 {a.attachmentName||'Open attachment'}</button></p>}
   {!isParent&&!isTeacher&&<div style={{fontSize:13,marginTop:8}}>Submissions: {assignmentSubs(a).length}</div>}
   <div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:12}}>
    <button style={soft} onClick={()=>shareWhatsApp(a)}>Share on WhatsApp</button>
@@ -163,7 +173,7 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
    <label>Attach Photo / PDF / Document (Max 10 MB)<input id="homework-assignment-file" type="file" accept="image/*,.pdf,.doc,.docx" style={field}/>{form.attachmentName&&<small>Current: {form.attachmentName}</small>}</label>
    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button disabled={busy} style={btn}>{busy?'Saving…':editing?'Update Homework':'Assign Homework'}</button><button type="button" style={soft} onClick={reset}>Clear</button></div>
   </form>}
-  {submissionView&&<div style={card}><h3>Submissions – {submissionView.title}</h3>{assignmentSubs(submissionView).length?assignmentSubs(submissionView).map(s=><div key={s.id} style={{borderTop:'1px solid #e2e8f0',padding:'12px 0'}}><b>{s.studentName}</b> · {getClassLabel(s.className)} {s.section}<p>{s.text||'No written answer.'}</p>{s.attachmentUrl&&<p><a href={s.attachmentUrl} target="_blank" rel="noreferrer">📎 {s.attachmentName||'Open submission'}</a></p>}<p>Status: <b>{s.status}</b></p>{(isAdmin||isTeacher)&&<div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button style={soft} onClick={()=>markSubmission(s,'Checked')}>Mark Checked</button><button style={soft} onClick={()=>markSubmission(s,'Needs Correction')}>Needs Correction</button></div>}</div>):<p className="pending">No submissions yet.</p>}<button style={soft} onClick={()=>setTab('Assignments')}>Back to Assignments</button></div>}
+  {submissionView&&<div style={card}><h3>Submissions – {submissionView.title}</h3>{assignmentSubs(submissionView).length?assignmentSubs(submissionView).map(s=><div key={s.id} style={{borderTop:'1px solid #e2e8f0',padding:'12px 0'}}><b>{s.studentName}</b> · {getClassLabel(s.className)} {s.section}<p>{s.text||'No written answer.'}</p>{(s.attachmentPath||s.attachmentUrl)&&<p><button type="button" style={soft} onClick={()=>openAttachment(s.attachmentPath,s.attachmentUrl)}>📎 {s.attachmentName||'Open submission'}</button></p>}<p>Status: <b>{s.status}</b></p>{(isAdmin||isTeacher)&&<div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button style={soft} onClick={()=>markSubmission(s,'Checked')}>Mark Checked</button><button style={soft} onClick={()=>markSubmission(s,'Needs Correction')}>Needs Correction</button></div>}</div>):<p className="pending">No submissions yet.</p>}<button style={soft} onClick={()=>setTab('Assignments')}>Back to Assignments</button></div>}
   {selected&&<div style={{...card,border:'2px solid #2457d6'}}><h3>Submit Homework – {selected.title}</h3><p>{selected.studentId&&myChildren.find(s=>s.id===selected.studentId)?.name}</p><form onSubmit={submitHomework} style={{display:'grid',gap:10}}><label>Answer / Notes<textarea rows="4" style={field} value={submissionText} onChange={e=>setSubmissionText(e.target.value)} placeholder="Write your answer or note…"/></label><label>Upload Homework Photo / PDF<input type="file" accept="image/*,.pdf" style={field} onChange={e=>setSubmissionFile(e.target.files?.[0]||null)}/></label><button style={btn} disabled={busy}>{busy?'Submitting…':'Submit Homework'}</button><button type="button" style={soft} onClick={()=>setSelected(null)}>Cancel</button></form></div>}
   <p style={{fontSize:12,color:'#64748b',marginTop:16}}>WhatsApp opens a prepared message. Review the class/parent recipient and send it. The app stores homework and submissions separately for each school.</p>
  </section>;
