@@ -17,14 +17,12 @@ const blankSubject={className:'',subjectName:'',subjectCode:'',type:'Theory',com
 const blankChapter=()=>({title:'',topics:'',objective:'',status:'Pending'});
 const perms=['View','Create','Edit','Delete'];
 
-export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTeacher=false,teacherAccess=null,onBack}){
+export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTeacher=false,canTeacherAction=()=>false,onBack}){
  const isAdmin=!isTeacher && ['schooladmin','superadmin'].includes(profile?.role);
- // Teacher access is resolved centrally in App.jsx from schoolPermissions.
- // Do not read the legacy profile.permissions object for teacher accounts.
- const canView=!isTeacher || teacherAccess?.view===true;
- const canCreate=isAdmin || (isTeacher && teacherAccess?.create===true);
- const canEdit=isAdmin || (isTeacher && teacherAccess?.edit===true);
- const canDelete=isAdmin || (isTeacher && teacherAccess?.delete===true);
+ const canView=!isTeacher || canTeacherAction('Subjects & Syllabus','View');
+ const canCreate=isAdmin || (isTeacher && canTeacherAction('Subjects & Syllabus','Add'));
+ const canEdit=isAdmin || (isTeacher && canTeacherAction('Subjects & Syllabus','Edit'));
+ const canDelete=isAdmin || (isTeacher && canTeacherAction('Subjects & Syllabus','Delete'));
  const assignedClasses=Array.isArray(profile?.classes)?profile.classes:[];
  const assignedSubjects=Array.isArray(profile?.subjects)?profile.subjects:[];
  const [sessions,setSessions]=useState([]),[classes,setClasses]=useState([]),[teachers,setTeachers]=useState([]),[subjects,setSubjects]=useState([]),[plans,setPlans]=useState([]);
@@ -50,32 +48,19 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
 
  useEffect(()=>{
   if(!schoolId||!sessionId){setSubjects([]);setPlans([]);return;}
-  const classList=isTeacher?assignedClasses.filter(Boolean).slice(0,30):[];
-  if(isTeacher && !classList.length){setSubjects([]);setPlans([]);return;}
   const base=[];
   const teacherId=profile?.teacherId||'';
   if(isTeacher && !teacherId){setSubjects([]);setPlans([]);setError('Teacher profile mein Teacher ID nahi mili. School Admin se login link check karwayein.');return;}
   // Firestore Rules require school-scoped reads. An unfiltered admin query
   // is rejected because Rules are not client-side filters; keep the schoolId
   // constraint for BOTH admin and teacher listeners.
-  if(isTeacher){
-   // Firestore Rules are not filters. Each listener explicitly constrains
-   // schoolId, assigned class and teacherIds so the rule can authorize it.
-   const rowsByClass=new Map();
-   const unsubs=classList.map(assignedClass=>onSnapshot(
-    query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('className','==',assignedClass),where('teacherIds','array-contains',teacherId)),
-    snap=>{
-     rowsByClass.set(assignedClass,snap.docs.map(d=>({id:d.id,...d.data()})));
-     const merged=[...new Map([...rowsByClass.values()].flat().map(row=>[row.id,row])).values()];
-     setSubjects(merged);setError('');
-    },e=>setError(`Subject assignment query (${assignedClass}): ${errText(e)}`)
-   ));
-   return ()=>unsubs.forEach(fn=>fn());
-  }
-  const qs=query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId));
+  const qs=isTeacher
+   ?query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('teacherIds','array-contains',teacherId))
+   :query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId));
   const unsubscribe=onSnapshot(qs,snap=>{
-   setSubjects(snap.docs.map(d=>({id:d.id,...d.data()})));
-   setError('');
+   const next=snap.docs.map(d=>({id:d.id,...d.data()}));
+   setSubjects(next);
+   if(!isTeacher){setError('');}
   },e=>setError(`Subject assignment query: ${errText(e)}`));
   return ()=>unsubscribe();
  },[schoolId,sessionId,isTeacher,(assignedClasses||[]).join('|'),profile?.teacherId]);
@@ -128,9 +113,10 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
  const currentSession=sessions.find(s=>s.id===sessionId);
  const activeClasses=useMemo(()=>{
   const sessionClasses=classes.filter(c=>(!sessionId||isTeacher||c.sessionId===sessionId));
-  const sourceValues=isTeacher?assignedClasses:[...CLASS_OPTIONS.map(item=>item.value),...sessionClasses.map(c=>c.className)];
+  const assignedSubjectClasses=isTeacher?subjects.map(subject=>subject.className).filter(Boolean):[];
+  const sourceValues=isTeacher?[...assignedClasses,...assignedSubjectClasses]:[...CLASS_OPTIONS.map(item=>item.value),...sessionClasses.map(c=>c.className)];
   return getClassOptionsWithLegacy(sourceValues).map((item,index)=>({id:`common-${index}`,className:item.value,label:item.label,status:'Active'}));
- },[classes,sessionId,isTeacher,assignedClasses]);
+ },[classes,sessionId,isTeacher,assignedClasses,subjects]);
  const visibleSubjects=useMemo(()=>subjects.filter(s=>s.sessionId===sessionId&&s.className===className&&(s.status||'Active')!=='Disabled').filter(s=>!isTeacher||(s.teacherIds||[]).includes(profile?.teacherId||'')),[subjects,sessionId,className,isTeacher,profile?.teacherId]);
  const selectedSubject=visibleSubjects.find(s=>s.id===subjectId)||visibleSubjects[0]||null;
  const matchingSelectedPlans=selectedSubject?plans.filter(x=>x.subjectId===selectedSubject.id&&x.className===className&&x.sessionId===sessionId):[];
