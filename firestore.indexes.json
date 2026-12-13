@@ -36,6 +36,14 @@
         { "fieldPath": "className", "order": "ASCENDING" },
         { "fieldPath": "subjectId", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "schoolSubjects",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "schoolId", "order": "ASCENDING" },
+        { "fieldPath": "teacherAuthUids", "arrayConfig": "CONTAINS" }
+      ]
     }
   ],
   "fieldOverrides": []
