@@ -2,7 +2,7 @@ import React,{useEffect,useMemo,useState} from 'react';
 import {addDoc,collection,deleteDoc,doc,getDoc,getDocs,onSnapshot,query,serverTimestamp,updateDoc,where} from 'firebase/firestore';
 import {getDownloadURL,ref,uploadBytes} from 'firebase/storage';
 import {auth,db,storage} from './firebase';
-import {CLASS_LIST,getClassOptionsWithLegacy,getClassLabel} from './classSystem';
+import {CLASS_LIST,getClassOptionsWithLegacy,getClassLabel,normalizeClassKey} from './classSystem';
 
 const field={width:'100%',padding:10,border:'1px solid #cbd5e1',borderRadius:9,boxSizing:'border-box',background:'#fff'};
 const btn={padding:'10px 14px',border:0,borderRadius:9,background:'#2457d6',color:'#fff',fontWeight:700,cursor:'pointer'};
@@ -18,52 +18,62 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
  const uid=auth.currentUser?.uid||authUid||'',isAdmin=profile?.role==='schooladmin'||profile?.role==='superadmin';
  const myTeacher=teachers.find(t=>t.id===profile?.teacherId)||profile||{};
  const teacherClasses=useMemo(()=>split(myTeacher.classes),[myTeacher.classes]);
- // schoolSubjects.teacherIds is the authoritative subject assignment; the
- // teacher profile's legacy subjects array may be empty or out of date.
+ const assignedSubjectClasses=useMemo(()=>schoolSubjects.map(x=>String(x.className||'').trim()).filter(Boolean),[schoolSubjects]);
+ const teacherClassKeys=useMemo(()=>new Set([...teacherClasses,...assignedSubjectClasses].map(normalizeClassKey)),[teacherClasses,assignedSubjectClasses]);
+ // For Teachers, build the picker from the same schoolSubjects assignments
+ // shown in Subjects & Syllabus. This also handles legacy values such as 7/7th.
  const classOptions=useMemo(()=>{
-  const all=getClassOptionsWithLegacy([...CLASS_LIST,...students.map(s=>s.className),...teacherClasses]);
-  return isTeacher?all.filter(option=>teacherClasses.includes(option.value)):all;
- },[students,teacherClasses,isTeacher]);
+  if(!isTeacher)return getClassOptionsWithLegacy([...CLASS_LIST,...students.map(s=>s.className)]);
+  const byKey=new Map();
+  schoolSubjects.filter(x=>(x.status||'Active')==='Active').forEach(x=>{
+   const key=normalizeClassKey(x.className);
+   if(key&&!byKey.has(key))byKey.set(key,String(x.className));
+  });
+  teacherClasses.forEach(value=>{const key=normalizeClassKey(value);if(key&&!byKey.has(key))byKey.set(key,value);});
+  return [...byKey.entries()].map(([,value])=>({value,label:getClassLabel(value)})).sort((a,b)=>{
+   const ai=CLASS_LIST.indexOf(normalizeClassKey(a.value)),bi=CLASS_LIST.indexOf(normalizeClassKey(b.value));
+   return (ai<0?999:ai)-(bi<0?999:bi);
+  });
+ },[students,teacherClasses,assignedSubjectClasses,isTeacher,schoolSubjects]);
  const subjects=useMemo(()=>{
-  const rows=schoolSubjects.filter(x=>x.className===form.className&&(x.status||'Active')==='Active'&&(!activeSession||(!x.sessionId&&!x.sessionName)||x.sessionId===activeSession.id||x.sessionName===activeSession.name));
-  const names=[...new Set(rows.map(x=>String(x.subjectName||'').trim()).filter(Boolean))];
-  return names;
+  const rows=schoolSubjects.filter(x=>normalizeClassKey(x.className)===normalizeClassKey(form.className)&&(x.status||'Active')==='Active'&&(!activeSession||(!x.sessionId&&!x.sessionName)||x.sessionId===activeSession.id||x.sessionName===activeSession.name));
+  return [...new Set(rows.map(x=>String(x.subjectName||'').trim()).filter(Boolean))];
  },[schoolSubjects,form.className,activeSession]);
  useEffect(()=>{
   if(!schoolId||isParent){setSchoolSubjects([]);setActiveSession(null);return;}
   const teacherId=profile?.teacherId||myTeacher?.id||'';
-  if(isTeacher&&(!teacherId||!teacherClasses.length||!form.className||!teacherClasses.includes(form.className))){setSchoolSubjects([]);return;}
+  if(isTeacher&&!teacherId&&!uid){setSchoolSubjects([]);return;}
   let unSubjects=[];
   const unSessions=onSnapshot(query(collection(db,'academicSessions'),where('schoolId','==',schoolId)),snap=>{
    const rows=snap.docs.map(d=>({id:d.id,...d.data()}));
    setActiveSession(rows.find(x=>x.status==='Active')||rows[0]||null);
   },e=>setError('Academic session: '+err(e)));
   if(isTeacher){
-   // IMPORTANT: Firestore Rules are not filters. The old schoolId+className
-   // query could not prove the teacherIds assignment and was denied/returned
-   // no usable rows. Query the exact subject assignment that the Admin UI
-   // writes, together with the school and selected class. A matching composite
-   // index is already present in firestore.indexes.json.
-   const qSubjects=query(
-    collection(db,'schoolSubjects'),
-    where('schoolId','==',schoolId),
-    where('teacherIds','array-contains',teacherId),
-    where('className','==',form.className)
-   );
-   unSubjects.push(onSnapshot(qSubjects,snap=>{
-    const rows=snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>
-     !x.configType && (x.status||'Active')==='Active'
-    );
-    setSchoolSubjects(rows);
+   // Load only this Teacher's explicitly assigned subjects across the school.
+   // The two listeners support both the canonical teacher document ID link
+   // and older Auth-UID links. Class/session filtering is local after the
+   // secure school + assignment-constrained reads.
+   const snapshots=new Map();
+   const publish=()=>{
+    const merged=[...new Map([...snapshots.values()].flat().map(row=>[row.id,row])).values()];
+    setSchoolSubjects(merged.filter(x=>!x.configType&&(x.status||'Active')==='Active'));
     setError('');
-   },e=>setError('Assigned subjects for '+form.className+': '+err(e))));
+   };
+   if(teacherId){
+    const qByTeacher=query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('teacherIds','array-contains',teacherId));
+    unSubjects.push(onSnapshot(qByTeacher,snap=>{snapshots.set('teacherId',snap.docs.map(d=>({id:d.id,...d.data()})));publish();},e=>setError('Assigned subjects: '+err(e))));
+   }
+   if(uid){
+    const qByUid=query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('teacherAuthUids','array-contains',uid));
+    unSubjects.push(onSnapshot(qByUid,snap=>{snapshots.set('authUid',snap.docs.map(d=>({id:d.id,...d.data()})));publish();},e=>setError('Assigned subjects: '+err(e))));
+   }
   }else{
    unSubjects.push(onSnapshot(query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId)),snap=>{
     setSchoolSubjects(snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType));
    },e=>setError('Subjects: '+err(e))));
   }
   return ()=>{unSubjects.forEach(fn=>fn());unSessions();};
- },[schoolId,isTeacher,isParent,profile?.teacherId,myTeacher?.id,uid,teacherClasses.join('|'),form.className]);
+ },[schoolId,isTeacher,isParent,profile?.teacherId,myTeacher?.id,uid]);
  useEffect(()=>{
   if(!schoolId){setAssignments([]);setLoading(false);return;}
   // Parent Portal passes the UID from App's onAuthStateChanged profile.
@@ -171,7 +181,7 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   e.preventDefault();if(!schoolId)return setError('Select a school first.');
   if(!form.title.trim()||!form.className||!form.subject||!form.description.trim()||!form.dueDate)return setError('Please fill all required homework details.');
   if(form.dueDate<form.assignedDate)return setError('Submission date cannot be earlier than assigned date.');
-  if(isTeacher&&teacherClasses.length&&!teacherClasses.includes(form.className))return setError('You can assign homework only to your assigned classes.');
+  if(isTeacher&&!teacherClassKeys.has(normalizeClassKey(form.className)))return setError('You can assign homework only to your assigned classes.');
   if(isTeacher&&!subjects.includes(form.subject))return setError('You can assign homework only for your assigned subjects in this class.');
   setBusy(true);setError('');setNotice('');
   try{
