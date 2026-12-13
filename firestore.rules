@@ -235,37 +235,25 @@ service cloud.firestore {
         && classData.schoolId == teacherDoc().data.schoolId;
     }
     function teacherHasSyllabusModule() {
-      return teacherIsLinkedAndActive()
-        && teacherDoc().data.permissions is map
-        && teacherDoc().data.permissions['Subjects & Syllabus'] == true;
+      return teacherIsUidLinkedAndActive()
+        && teacherConfiguredPermission('Subjects & Syllabus', 'View') == true;
     }
-    // A teacher must be allowed to read the assigned subject document itself.
-    // Do not call teacherCanReadSyllabus() for schoolSubjects: subject documents
-    // do not have a subjectId pointing back to themselves.
+    // Assigned subject reads use the central School Admin permission record.
     function teacherCanReadAssignedSubject(data) {
       return teacherHasSyllabusModule()
-        && teacherDoc().data.permissions['Syllabus: View'] == true
-        && data.schoolId == teacherDoc().data.schoolId
+        && data.schoolId == userDoc().data.schoolId
         && data.className is string
-        && teacherDoc().data.classes is list
-        && data.className in teacherDoc().data.classes
+        && teacherClassAccess(data.className)
         && data.teacherIds is list
         && userDoc().data.teacherId in data.teacherIds;
     }
-    // Syllabus plan access is checked through its linked schoolSubjects record.
-    // Query-friendly read rule: the app query constrains schoolId, sessionId,
-    // className and teacherIds. Do not use cross-document get() checks here:
-    // Firestore cannot treat Rules as filters, so those checks make a valid
-    // teacher query fail even when the teacher is assigned to the plan.
-    // Teacher-created plans are still validated against schoolSubjects by
-    // teacherCanCreateSyllabus(), and teachers cannot change plan identity.
+    // Teacher syllabus reads remain limited to their own school, assigned
+    // classes and subject IDs.
     function teacherCanReadSyllabus(data) {
       return teacherHasSyllabusModule()
-        && teacherDoc().data.permissions['Syllabus: View'] == true
-        && data.schoolId == teacherDoc().data.schoolId
+        && data.schoolId == userDoc().data.schoolId
         && data.className is string
-        && teacherDoc().data.classes is list
-        && data.className in teacherDoc().data.classes
+        && teacherClassAccess(data.className)
         && data.teacherIds is list
         && userDoc().data.teacherId in data.teacherIds;
     }
@@ -874,16 +862,13 @@ service cloud.firestore {
         || belongsToMyActiveSchool(resource.data.schoolId)
         || (homeworkTeacherModuleAccess()
           && teacherDoc().data.schoolId == resource.data.schoolId)
-        || (teacherIsLinkedAndActive()
+        || (teacherIsUidLinkedAndActive()
           && teacherDoc().data.schoolId == resource.data.schoolId
-          && teacherDoc().data.permissions is map
-          && (teacherDoc().data.permissions['Classes & Sections'] == true
-            || (teacherDoc().data.permissions['Subjects & Syllabus'] == true
-              && teacherDoc().data.permissions['Syllabus: View'] == true)
-            || teacherDoc().data.permissions['Student Performance & Progress'] == true
-            || teacherDoc().data.permissions.get('Admission', false) == true
-            || teacherDoc().data.permissions.get('Admission: View', false) == true
-            || teacherDoc().data.permissions.get('Admission: Add', false) == true));
+          && (teacherConfiguredPermission('Classes & Sections', 'View') == true
+            || teacherConfiguredPermission('Subjects & Syllabus', 'View') == true
+            || teacherConfiguredPermission('Student Performance & Progress', 'View') == true
+            || teacherConfiguredPermission('Admission', 'View') == true
+            || teacherConfiguredPermission('Admission', 'Add') == true));
       allow create: if isSuperAdmin()
         || (belongsToMyActiveSchool(request.resource.data.schoolId)
           && request.resource.data.schoolId == mySchoolId());
@@ -1428,9 +1413,13 @@ service cloud.firestore {
     match /academicTeachingPlans/{planId} {
       allow read: if isSuperAdmin()
         || belongsToMyActiveSchool(resource.data.schoolId)
-        || (teacherIsLinkedAndActive()
-          && resource.data.schoolId == userDoc().data.schoolId
-          && teacherConfiguredPermission('Student Performance & Progress', 'View') == true);
+        || (teacherIsUidLinkedAndActive()
+          && teacherDoc().data.schoolId == resource.data.schoolId
+          && (teacherConfiguredPermission('Classes & Sections', 'View') == true
+            || teacherConfiguredPermission('Subjects & Syllabus', 'View') == true
+            || teacherConfiguredPermission('Student Performance & Progress', 'View') == true
+            || teacherConfiguredPermission('Admission', 'View') == true
+            || teacherConfiguredPermission('Admission', 'Add') == true));
       allow create: if isSuperAdmin()
         || (belongsToMyActiveSchool(request.resource.data.schoolId)
           && request.resource.data.sessionId is string
