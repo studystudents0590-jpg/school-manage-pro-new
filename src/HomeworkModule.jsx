@@ -18,31 +18,30 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
  const uid=auth.currentUser?.uid||authUid||'',isAdmin=profile?.role==='schooladmin'||profile?.role==='superadmin';
  const myTeacher=teachers.find(t=>t.id===profile?.teacherId)||profile||{};
  const teacherClasses=useMemo(()=>split(myTeacher.classes),[myTeacher.classes]);
- const teacherSubjects=useMemo(()=>split(myTeacher.subjects),[myTeacher.subjects]);
+ // schoolSubjects.teacherIds is the authoritative subject assignment; the
+ // teacher profile's legacy subjects array may be empty or out of date.
  const classOptions=useMemo(()=>{
-  const assignedSubjectClasses=schoolSubjects.map(subject=>subject.className).filter(Boolean);
-  const effectiveClasses=[...new Set([...teacherClasses,...assignedSubjectClasses])];
-  const all=getClassOptionsWithLegacy([...CLASS_LIST,...students.map(s=>s.className),...effectiveClasses]);
-  return isTeacher?all.filter(option=>effectiveClasses.includes(option.value)):all;
- },[students,teacherClasses,schoolSubjects,isTeacher]);
+  const all=getClassOptionsWithLegacy([...CLASS_LIST,...students.map(s=>s.className),...teacherClasses]);
+  return isTeacher?all.filter(option=>teacherClasses.includes(option.value)):all;
+ },[students,teacherClasses,isTeacher]);
  const subjects=useMemo(()=>{
-  const sameSubject=(a,b)=>String(a||'').trim().toLowerCase()===String(b||'').trim().toLowerCase();
   const rows=schoolSubjects.filter(x=>x.className===form.className&&(x.status||'Active')==='Active'&&(!activeSession||(!x.sessionId&&!x.sessionName)||x.sessionId===activeSession.id||x.sessionName===activeSession.name));
   const names=[...new Set(rows.map(x=>String(x.subjectName||'').trim()).filter(Boolean))];
   return names;
- },[schoolSubjects,form.className,activeSession,isTeacher,teacherSubjects]);
+ },[schoolSubjects,form.className,activeSession]);
  useEffect(()=>{
   if(!schoolId||isParent){setSchoolSubjects([]);setActiveSession(null);return;}
-  if(isTeacher&&(!form.className||(!teacherClasses.includes(form.className)&&!schoolSubjects.some(subject=>subject.className===form.className)))){setSchoolSubjects([]);return;}
-  // Use the selected class as an equality constraint. This keeps the query
-  // aligned with the class-scoped Firestore rule for a Teacher.
+  if(isTeacher&&(!profile?.teacherId||!teacherClasses.length||!form.className||!teacherClasses.includes(form.className))){setSchoolSubjects([]);return;}
+  // Teacher subject reads must be constrained by the explicit teacherIds
+  // assignment as well as school and class. Firestore Rules are not filters:
+  // without array-contains, the query can be denied even for assigned rows.
   const subjectQuery=isTeacher
-   ?query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('className','==',form.className),where('teacherIds','array-contains',profile?.teacherId||''))
+   ?query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('className','==',form.className),where('teacherIds','array-contains',profile.teacherId))
    :query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId));
   const unSubjects=onSnapshot(subjectQuery,snap=>setSchoolSubjects(snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType)),e=>setError('Subjects: '+err(e)));
   const unSessions=onSnapshot(query(collection(db,'academicSessions'),where('schoolId','==',schoolId)),snap=>{const rows=snap.docs.map(d=>({id:d.id,...d.data()}));setActiveSession(rows.find(x=>x.status==='Active')||rows[0]||null);},e=>setError('Academic session: '+err(e)));
   return ()=>{unSubjects();unSessions();};
- },[schoolId,isTeacher,isParent,teacherClasses.join('|'),form.className,profile?.teacherId]);
+ },[schoolId,isTeacher,isParent,profile?.teacherId,teacherClasses.join('|'),form.className]);
  useEffect(()=>{
   if(!schoolId){setAssignments([]);setLoading(false);return;}
   // Parent Portal passes the UID from App's onAuthStateChanged profile.
@@ -123,7 +122,7 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
  },[schoolId,isParent,isTeacher,uid,students,teacherClasses.join('|'),assignments.map(a=>`${a.id}:${a.className}`).join('|')]);
  const visibleAssignments=useMemo(()=>{
   if(isParent)return assignments.filter(a=>linked.some(s=>s.className===a.className&&(a.section==='All Sections'||!a.section||s.section===a.section)));
-  if(isTeacher)return assignments.filter(a=>!teacherClasses.length||teacherClasses.includes(a.className));
+  if(isTeacher)return assignments.filter(a=>(!teacherClasses.length||teacherClasses.includes(a.className))&&(!teacherSubjects.length||teacherSubjects.includes(a.subject)));
   return assignments;
  },[assignments,linked,isParent,isTeacher,teacherClasses,teacherSubjects]);
  useEffect(()=>{if(form.subject&&!subjects.includes(form.subject))setForm(v=>({...v,subject:''}));},[subjects,form.subject]);
