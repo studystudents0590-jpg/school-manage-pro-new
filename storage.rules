@@ -9,14 +9,16 @@ service firebase.storage {
       return firestore.get(/databases/(default)/documents/schools/$(schoolId));
     }
     function schoolIsActive(schoolId) {
-      return schoolDoc(schoolId).data.status == 'Active';
+      return firestore.exists(/databases/(default)/documents/schools/$(schoolId))
+        && schoolDoc(schoolId).data.status == 'Active';
     }
     function schoolPermissionDoc(schoolId) {
       return firestore.get(/databases/(default)/documents/schoolPermissions/$(schoolId));
     }
     function parentHomeworkView(schoolId) {
-      let configExists = firestore.exists(/databases/(default)/documents/schoolPermissions/$(schoolId));
-      let config = configExists ? schoolPermissionDoc(schoolId).data : {};
+      let configPath = /databases/(default)/documents/schoolPermissions/$(schoolId);
+      let configExists = firestore.exists(configPath);
+      let config = configExists ? firestore.get(configPath).data : {};
       let users = config.get('users', config.get('individualUsers', {}));
       let roles = config.get('roles', config.get('rolePermissions', {}));
       let userRecord = users.get(request.auth.uid, {});
@@ -28,17 +30,9 @@ service firebase.storage {
         && userDoc().data.role == 'parent'
         && userDoc().data.schoolId == schoolId
         && schoolIsActive(schoolId)
-        && ( !configExists
-          ? true
-          : (userModule.keys().hasAny(['View'])
-              ? userModule.get('View', false) == true
-              : (userModule.keys().hasAny(['view'])
-                  ? userModule.get('view', false) == true
-                  : (roleModule.keys().hasAny(['View'])
-                      ? roleModule.get('View', false) == true
-                      : (roleModule.keys().hasAny(['view'])
-                          ? roleModule.get('view', false) == true
-                          : true)))));
+        && configExists
+        && ((userModule is map && userModule.get('View', userModule.get('view', false)) == true)
+          || (roleModule is map && roleModule.get('View', roleModule.get('view', false)) == true));
     }
     function teacherHomeworkView(schoolId, className) {
       let teacherId = userDoc().data.get('teacherId', '');
@@ -57,7 +51,7 @@ service firebase.storage {
       let hasRole = roleModule is map && roleModule.keys().hasAny(['View']);
       let allowed = hasIndividual
         ? individualModule.get('View', false) == true
-        : (hasRole ? roleModule.get('View', false) == true : true);
+        : (hasRole && roleModule.get('View', false) == true);
       let teacher = firestore.get(teacherPath).data;
       let classAccess = userRecord.get('classAccess', teacher.get('classes', []));
       return signedIn()
@@ -69,6 +63,7 @@ service firebase.storage {
         && teacher.status == 'Active'
         && teacher.schoolId == schoolId
         && schoolIsActive(schoolId)
+        && configExists
         && allowed
         && className is string
         && teacher.get('classes', []) is list
@@ -76,7 +71,26 @@ service firebase.storage {
         && className in teacher.get('classes', [])
         && className in classAccess;
     }
-    function teacherHomeworkModuleView(schoolId) {
+    function assignmentExists(assignmentId) {
+      return firestore.exists(/databases/(default)/documents/homeworkAssignments/$(assignmentId));
+    }
+    function assignmentData(assignmentId) {
+      return firestore.get(/databases/(default)/documents/homeworkAssignments/$(assignmentId)).data;
+    }
+    function parentForAssignment(schoolId, assignmentId) {
+      return parentHomeworkView(schoolId)
+        && assignmentExists(assignmentId)
+        && assignmentData(assignmentId).schoolId == schoolId
+        && assignmentData(assignmentId).status == 'Active'
+        && assignmentData(assignmentId).parentUids is list
+        && request.auth.uid in assignmentData(assignmentId).parentUids;
+    }
+    function teacherForAssignment(schoolId, assignmentId) {
+      return assignmentExists(assignmentId)
+        && assignmentData(assignmentId).schoolId == schoolId
+        && teacherHomeworkView(schoolId, assignmentData(assignmentId).className);
+    }
+    function teacherHomeworkAdd(schoolId, className) {
       let teacherId = userDoc().data.get('teacherId', '');
       let teacherPath = /databases/(default)/documents/teachers/$(teacherId);
       let configPath = /databases/(default)/documents/schoolPermissions/$(schoolId);
@@ -89,21 +103,29 @@ service firebase.storage {
       let rolePermissions = roles.get('teacher', roles.get('Teacher', {}));
       let individualModule = individualPermissions.get('Homework', {});
       let roleModule = rolePermissions.get('Homework', {});
-      let hasIndividual = individualModule is map && individualModule.keys().hasAny(['View']);
-      let hasRole = roleModule is map && roleModule.keys().hasAny(['View']);
+      let hasIndividual = individualModule is map && individualModule.keys().hasAny(['Add']);
+      let hasRole = roleModule is map && roleModule.keys().hasAny(['Add']);
       let allowed = hasIndividual
-        ? individualModule.get('View', false) == true
-        : (hasRole ? roleModule.get('View', false) == true : true);
+        ? individualModule.get('Add', false) == true
+        : (hasRole && roleModule.get('Add', false) == true);
+      let teacher = firestore.get(teacherPath).data;
+      let classAccess = userRecord.get('classAccess', teacher.get('classes', []));
       return signedIn()
         && userDoc().data.role == 'teacher'
         && userDoc().data.schoolId == schoolId
         && userDoc().data.teacherId is string
         && firestore.exists(teacherPath)
-        && firestore.get(teacherPath).data.teacherAuthUid == request.auth.uid
-        && firestore.get(teacherPath).data.status == 'Active'
-        && firestore.get(teacherPath).data.schoolId == schoolId
+        && teacher.teacherAuthUid == request.auth.uid
+        && teacher.status == 'Active'
+        && teacher.schoolId == schoolId
         && schoolIsActive(schoolId)
-        && allowed;
+        && configExists
+        && allowed
+        && className is string
+        && teacher.get('classes', []) is list
+        && classAccess is list
+        && className in teacher.get('classes', [])
+        && className in classAccess;
     }
     function activeSchoolAdmin(schoolId) {
       return signedIn()
@@ -111,59 +133,43 @@ service firebase.storage {
         && userDoc().data.schoolId == schoolId
         && schoolIsActive(schoolId);
     }
-    function activeSchoolStaff(schoolId) {
-      return activeSchoolAdmin(schoolId)
-        || (signedIn()
-          && userDoc().data.role == 'teacher'
-          && userDoc().data.schoolId == schoolId
-          && schoolIsActive(schoolId));
-    }
     function validHomeworkFile() {
       return request.resource.size <= 10 * 1024 * 1024
         && request.resource.contentType.matches('(image/.*|application/pdf|text/.*|application/msword|application/vnd.openxmlformats-officedocument\\.wordprocessingml\\.document)');
     }
 
-    // Assignment files: school staff can upload/manage. Parents can read only
-    // when their Homework module is enabled and the school is active.
-    // The current app stores assignment files under timestamped filenames,
-    // not assignment IDs; per-assignment class validation is therefore not
-    // possible for this legacy path without changing the app's upload path.
-    match /homework/{schoolId}/assignments/{fileName} {
+    // New assignment path carries assignmentId so Storage can enforce class/parent access.
+    match /homework/{schoolId}/assignments/{assignmentId}/{fileName} {
       allow read: if activeSchoolAdmin(schoolId)
-        || parentHomeworkView(schoolId)
-        || teacherHomeworkModuleView(schoolId);
+        || parentForAssignment(schoolId, assignmentId)
+        || teacherForAssignment(schoolId, assignmentId);
       allow create, update: if activeSchoolAdmin(schoolId)
-        || (activeSchoolStaff(schoolId) && validHomeworkFile());
+        || (assignmentExists(assignmentId) && assignmentData(assignmentId).schoolId == schoolId && teacherHomeworkAdd(schoolId, assignmentData(assignmentId).className) && validHomeworkFile());
       allow delete: if activeSchoolAdmin(schoolId);
     }
 
-    // Submission paths include the assignment ID, so parent and teacher
-    // access can be checked against the actual assignment record.
-    match /homework/{schoolId}/submissions/{assignmentId}/{fileName} {
-      function assignmentExists() {
-        return firestore.exists(/databases/(default)/documents/homeworkAssignments/$(assignmentId));
-      }
-      function assignmentData() {
-        return firestore.get(/databases/(default)/documents/homeworkAssignments/$(assignmentId)).data;
-      }
-      function parentForAssignment() {
-        return parentHomeworkView(schoolId)
-          && assignmentExists()
-          && assignmentData().schoolId == schoolId
-          && assignmentData().status == 'Active'
-          && assignmentData().parentUids is list
-          && request.auth.uid in assignmentData().parentUids;
-      }
-      function teacherForAssignment() {
-        return assignmentExists()
-          && assignmentData().schoolId == schoolId
-          && teacherHomeworkView(schoolId, assignmentData().className);
+    // Student submission path also carries assignmentId.
+    match /homework/{schoolId}/submissions/{assignmentId}/{studentId}/{fileName} {
+      function parentForStudentSubmission() {
+        return parentForAssignment(schoolId, assignmentId)
+          && firestore.exists(/databases/(default)/documents/students/$(studentId))
+          && firestore.get(/databases/(default)/documents/students/$(studentId)).data.schoolId == schoolId
+          && firestore.get(/databases/(default)/documents/students/$(studentId)).data.parentUid == request.auth.uid;
       }
       allow read: if activeSchoolAdmin(schoolId)
-        || parentForAssignment()
-        || teacherForAssignment();
-      allow create, update: if parentForAssignment() && validHomeworkFile();
+        || parentForStudentSubmission()
+        || teacherForAssignment(schoolId, assignmentId);
+      allow create, update: if parentForStudentSubmission() && validHomeworkFile();
       allow delete: if false;
+    }
+
+    // Legacy files have timestamp-only paths and cannot be safely class-scoped.
+    // Keep school-admin recovery access; new uploads use the assignmentId paths above.
+    match /homework/{schoolId}/assignments/{legacyFileName} {
+      allow read, write: if activeSchoolAdmin(schoolId);
+    }
+    match /homework/{schoolId}/submissions/{legacyFolder}/{legacyFileName} {
+      allow read, write: if activeSchoolAdmin(schoolId);
     }
 
     match /{allPaths=**} {
