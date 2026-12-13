@@ -1349,8 +1349,7 @@ service cloud.firestore {
           && resource.data.schoolId == userDoc().data.schoolId
           && request.resource.data.schoolId == resource.data.schoolId
           && request.resource.data.className == resource.data.className
-          && request.resource.data.createdBy == resource.data.createdBy
-          && request.resource.data.createdByRole == resource.data.createdByRole)
+          && request.resource.data.createdBy == resource.data.createdBy)
         || (homeworkTeacherCanPerform('Add', resource.data.className)
           && resource.data.schoolId == userDoc().data.schoolId
           && resource.data.createdBy == request.auth.uid
