@@ -247,21 +247,11 @@ service cloud.firestore {
         && userDoc().data.teacherId in data.teacherIds;
     }
     function teacherCanReadHomeworkAssignedSubject(data) {
-      // A teacher with Homework Add permission must be able to load the
-      // assigned subject choices before creating an assignment. Keep the
-      // read restricted to this teacher's own school, assigned class and
-      // explicitly linked subject (teacherIds).
-      return teacherIsUidLinkedAndActive()
+      // Homework subject choices are scoped by this school's explicit subject
+      // assignment. A separate classAccess entry is not required: the assigned
+      // schoolSubjects record itself defines the Teacher's subject/class scope.
+      return homeworkTeacherModuleAccess()
         && data.schoolId == userDoc().data.schoolId
-        && data.className is string
-        // Match the app's teacher permission resolver: Homework View defaults
-        // to enabled when no explicit individual/role value exists. An
-        // explicit false still blocks access; Add also permits the subject
-        // lookup needed by the create-homework form.
-        && (teacherConfiguredPermission('Homework', 'View') == true
-          || teacherConfiguredPermission('Homework', 'View') == null
-          || teacherConfiguredPermission('Homework', 'Add') == true)
-        && teacherClassAccess(data.className)
         && ((data.teacherIds is list && userDoc().data.teacherId in data.teacherIds)
           || (data.teacherAuthUids is list && request.auth.uid in data.teacherAuthUids));
     }
