@@ -257,8 +257,18 @@ service cloud.firestore {
         && (teacherConfiguredPermission('Homework', 'View') == true
           || teacherConfiguredPermission('Homework', 'Add') == true)
         && teacherClassAccess(data.className)
-        && data.teacherIds is list
-        && userDoc().data.teacherId in data.teacherIds;
+        && ((data.teacherIds is list && userDoc().data.teacherId in data.teacherIds)
+          || (data.teacherAuthUids is list && request.auth.uid in data.teacherAuthUids));
+    }
+    // Homework teachers may read only student roster rows in their assigned
+    // classes, and only when Homework Add is explicitly granted. This is
+    // needed to build the parent recipient list for the assigned class.
+    function homeworkTeacherCanReadStudent(data) {
+      return teacherIsUidLinkedAndActive()
+        && data.schoolId == userDoc().data.schoolId
+        && data.className is string
+        && teacherConfiguredPermission('Homework', 'Add') == true
+        && teacherClassAccess(data.className);
     }
     // A syllabus plan is readable only when its linked subject is assigned
     // to this teacher in the same school/session/class.
@@ -664,6 +674,7 @@ service cloud.firestore {
         || teacherCanReadStudent(resource.data)
         || teacherCanReadResultStudent(resource.data)
         || teacherCanReadPerformanceStudent(resource.data)
+        || homeworkTeacherCanReadStudent(resource.data)
         || parentCanReadLinkedStudent(resource.data);
       allow create: if isSuperAdmin()
         || belongsToMyActiveSchool(request.resource.data.schoolId)
@@ -1336,7 +1347,8 @@ service cloud.firestore {
     match /homeworkAssignments/{assignmentId} {
       allow read: if isSuperAdmin()
         || belongsToMyActiveSchool(resource.data.schoolId)
-        || (homeworkTeacherCanPerform('View', resource.data.className)
+        || ((homeworkTeacherCanPerform('View', resource.data.className)
+            || homeworkTeacherCanPerform('Add', resource.data.className))
           && resource.data.schoolId == userDoc().data.schoolId)
         || (isParent()
           && parentModuleView('Homework')
