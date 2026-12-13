@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useState} from 'react';
-import {addDoc,collection,deleteDoc,doc,getDocs,onSnapshot,query,serverTimestamp,updateDoc,where} from 'firebase/firestore';
+import {addDoc,collection,deleteDoc,doc,getDoc,getDocs,onSnapshot,query,serverTimestamp,updateDoc,where} from 'firebase/firestore';
 import {getDownloadURL,ref,uploadBytes} from 'firebase/storage';
 import {auth,db,storage} from './firebase';
 import {CLASS_LIST,getClassOptionsWithLegacy,getClassLabel} from './classSystem';
@@ -50,9 +50,16 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
   },e=>{setError('Homework assignments: '+err(e));setLoading(false);});
  },[schoolId,isParent,isTeacher,uid,teacherClasses.join('|')]);
  useEffect(()=>{if(!schoolId||!isTeacher)return;
-  const q=query(collection(db,'teachers'),where('schoolId','==',schoolId));
-  return onSnapshot(q,s=>setTeachers(s.docs.map(d=>({id:d.id,...d.data()}))),e=>setError(err(e)));
- },[schoolId,isTeacher]);
+  // A teacher may read their own linked teacher document, but must not list
+  // every teacher in the school. Use the permitted direct document read.
+  const teacherId=profile?.teacherId;
+  if(!teacherId){setTeachers([]);return;}
+  let cancelled=false;
+  getDoc(doc(db,'teachers',teacherId)).then(s=>{
+   if(!cancelled)setTeachers(s.exists()?[{id:s.id,...s.data()}]:[]);
+  }).catch(e=>{if(!cancelled)setError('Teacher profile: '+err(e));});
+  return ()=>{cancelled=true;};
+ },[schoolId,isTeacher,profile?.teacherId]);
  useEffect(()=>{if(isParent){const unique=new Map();(students||[]).forEach(st=>{if(st?.id)unique.set(st.id,st);});setLinked([...unique.values()]);}},[isParent,students]);
  useEffect(()=>{
   if(!schoolId){setSubs([]);return;}
