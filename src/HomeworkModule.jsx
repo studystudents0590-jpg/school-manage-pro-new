@@ -32,15 +32,30 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
  useEffect(()=>{
   if(!schoolId||isParent){setSchoolSubjects([]);setActiveSession(null);return;}
   if(isTeacher&&(!teacherClasses.length||!form.className||!teacherClasses.includes(form.className))){setSchoolSubjects([]);return;}
-  // Use the selected class as an equality constraint. This keeps the query
-  // aligned with the class-scoped Firestore rule for a Teacher.
-  const subjectQuery=isTeacher
-   ?query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('className','==',form.className))
-   :query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId));
-  const unSubjects=onSnapshot(subjectQuery,snap=>setSchoolSubjects(snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType)),e=>setError('Subjects: '+err(e)));
+  // Reuse the same Teacher subject lookup already used by
+  // SubjectsSyllabusModule: school + teacherIds. Firestore Rules authorize
+  // this path through the linked teacher record and assigned subject list.
+  const teacherId=profile?.teacherId||'';
+  if(isTeacher&&!teacherId){setSchoolSubjects([]);setError('Teacher profile mein Teacher ID nahi mili. School Admin se login link check karwayein.');return;}
+  let unSubjects;
+  if(isTeacher){
+   // One listener per assigned class lets Firestore Rules prove the class
+   // scope while also restricting results to this teacher's subject links.
+   const byClass=new Map();
+   const unsubs=teacherClasses.map(className=>onSnapshot(
+    query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId),where('className','==',className),where('teacherIds','array-contains',teacherId)),
+    snap=>{
+     byClass.set(className,snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType));
+     setSchoolSubjects([...new Map([...byClass.values()].flat().map(row=>[row.id,row])).values()]);
+    },e=>setError('Subjects: '+err(e))
+   ));
+   unSubjects=()=>unsubs.forEach(fn=>fn());
+  }else{
+   unSubjects=onSnapshot(query(collection(db,'schoolSubjects'),where('schoolId','==',schoolId)),snap=>setSchoolSubjects(snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.configType)),e=>setError('Subjects: '+err(e)));
+  }
   const unSessions=onSnapshot(query(collection(db,'academicSessions'),where('schoolId','==',schoolId)),snap=>{const rows=snap.docs.map(d=>({id:d.id,...d.data()}));setActiveSession(rows.find(x=>x.status==='Active')||rows[0]||null);},e=>setError('Academic session: '+err(e)));
   return ()=>{unSubjects();unSessions();};
- },[schoolId,isTeacher,isParent,teacherClasses.join('|'),form.className]);
+ },[schoolId,isTeacher,isParent,teacherClasses.join('|'),form.className,profile?.teacherId]);
  useEffect(()=>{
   if(!schoolId){setAssignments([]);setLoading(false);return;}
   // Parent Portal passes the UID from App's onAuthStateChanged profile.
