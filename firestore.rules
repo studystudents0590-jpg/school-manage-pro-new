@@ -254,7 +254,12 @@ service cloud.firestore {
       return teacherIsUidLinkedAndActive()
         && data.schoolId == userDoc().data.schoolId
         && data.className is string
+        // Match the app's teacher permission resolver: Homework View defaults
+        // to enabled when no explicit individual/role value exists. An
+        // explicit false still blocks access; Add also permits the subject
+        // lookup needed by the create-homework form.
         && (teacherConfiguredPermission('Homework', 'View') == true
+          || teacherConfiguredPermission('Homework', 'View') == null
           || teacherConfiguredPermission('Homework', 'Add') == true)
         && teacherClassAccess(data.className)
         && ((data.teacherIds is list && userDoc().data.teacherId in data.teacherIds)
