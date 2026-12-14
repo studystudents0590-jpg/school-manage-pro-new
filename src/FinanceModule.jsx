@@ -99,7 +99,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
  const changeFeeType=value=>{setFeeType(value);setMonths([]);setVanMonths([]);setIncludeVanTogether(false);setAmount(selectedStudent?String(feeAmountFor(selectedStudent,value)||''):'');};
  const changeYear=value=>{setYear(value);setMonths([]);};
  const paidMonthsFor=(sid,type,session)=>activePayments.filter(p=>p.studentId===sid&&p.feeType===type&&paymentBelongsToSession(p,session)).flatMap(p=>String(p.months||'').split(',').map(x=>x.trim()).filter(Boolean));
- const monthlyPaymentFor=(sid,type,session,month)=>{const norm=v=>String(v||'').trim().toLowerCase();const matches=activePayments.filter(p=>{if(p.studentId!==sid||p.status==='cancelled'||norm(p.feeType)!==norm(type)||!paymentBelongsToSession(p,session))return false;const raw=p.months;const list=Array.isArray(raw)?raw.flatMap(v=>String(v||'').split(',')):String(raw||'').split(',');return list.some(v=>norm(v)===norm(month));});return matches.sort((a,b)=>String(paymentDateValue(b)||'').localeCompare(String(paymentDateValue(a)||'')))[0]||null;};
+ const monthlyTransactionFor=(sid,type,session,month)=>{const norm=v=>String(v??'').trim().toLowerCase();const matches=activePayments.filter(p=>{if(p.studentId!==sid||p.status==='cancelled'||!paymentBelongsToSession(p,session)||norm(p.feeType)!==norm(type))return false;const raw=p.months;const values=Array.isArray(raw)?raw.flatMap(v=>String(v??'').split(',')):String(raw??'').split(',');return values.some(v=>norm(v)===norm(month));});return matches.sort((a,b)=>paymentDateValue(b).localeCompare(paymentDateValue(a)))[0]||null;};
  const monthsDueThrough=(session,student)=>{
   const start=Number(String(session).slice(0,4));
   const now=new Date();
@@ -567,21 +567,20 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
     const dueMonths=new Set(monthsDueThrough(year,chosen));
     const schoolPaid=new Set(paidMonthsFor(chosen.id,'Monthly School Fee',year));
     const vanPaid=new Set(paidMonthsFor(chosen.id,'Monthly Van Fee',year));
-    const dateForMonth=(type,month)=>paymentDateValue(monthlyPaymentFor(chosen.id,type,year,month))||'—';
+    const dateForMonth=(type,month)=>paymentDateValue(monthlyTransactionFor(chosen.id,type,year,month))||'—';
     const vanStart=vanStartMonthFor(chosen);
     const rows=[];
     monthNames.forEach(month=>{
      const add=(displayName,type,rate,paidSet)=>{
       const amount=Number(rate||0);
       if(amount<=0)return;
-      const transaction=monthlyPaymentFor(chosen.id,type,year,month);
-      let status='';
-      if(transaction||paidSet.has(month))status='Paid';
-      else if(dueMonths.has(month))status='Remaining';
-      rows.push({month,feeName:transaction?.feeType||displayName,status,amount:status==='Remaining'?amount:0,paymentDate:status==='Paid'?(paymentDateValue(transaction)||dateForMonth(type,month)):'—'});
+      const transaction=monthlyTransactionFor(chosen.id,type,year,month);
+      const isPaid=Boolean(transaction)||paidSet.has(month);
+      const status=isPaid?'Paid':dueMonths.has(month)?'Remaining':'';
+      rows.push({month,feeName:transaction?.feeType||type||displayName,status,amount:status==='Remaining'?amount:0,paymentDate:isPaid?(paymentDateValue(transaction)||dateForMonth(type,month)):'—'});
      };
-     add('Monthly School Fee','Monthly School Fee',feeSource.monthlyFee,schoolPaid);
-     if(monthIndex(month)>=monthIndex(vanStart))add('Monthly Van Fee','Monthly Van Fee',feeSource.vanFee,vanPaid);
+     add('School Fee','Monthly School Fee',feeSource.monthlyFee,schoolPaid);
+     if(monthIndex(month)>=monthIndex(vanStart))add('Van Fee','Monthly Van Fee',feeSource.vanFee,vanPaid);
     });
     return rows;
    })():[];
