@@ -3,7 +3,7 @@ import { addDoc, collection, doc, onSnapshot, query, serverTimestamp, updateDoc,
 import { db } from './firebase';
 import { CLASS_OPTIONS, getClassLabel, getClassOptionsWithLegacy, normalizeClassKey } from './classSystem';
 const money=n=>'₹'+Number(n||0).toLocaleString('en-IN',{maximumFractionDigits:2});
-const paymentDateValue=p=>{const raw=p?.paymentDate??p?.entryCreatedAt??p?.createdAt??p?.date??p?.paidAt; if(!raw)return ''; let d=null; if(typeof raw==='string'){const s=raw.trim();if(/^\d{4}-\d{2}-\d{2}/.test(s))return s.slice(0,10);d=new Date(s);}else if(raw instanceof Date)d=raw;else if(typeof raw?.toDate==='function')d=raw.toDate();else if(typeof raw?.seconds==='number')d=new Date(raw.seconds*1000);else if(typeof raw==='number')d=new Date(raw);if(!d||Number.isNaN(d.getTime()))return '';return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
+const paymentDateValue=p=>{const raw=p?.paymentDate||p?.entryCreatedAt||p?.createdAt; if(!raw)return ''; if(typeof raw==='string')return raw.slice(0,10); if(typeof raw?.toDate==='function')return raw.toDate().toISOString().slice(0,10); if(typeof raw?.seconds==='number')return new Date(raw.seconds*1000).toISOString().slice(0,10); return '';};
 const inputStyle={width:'100%',padding:11,border:'1px solid #cbd5e1',borderRadius:8,boxSizing:'border-box',fontSize:14,background:'#fff'};
 const labelStyle={display:'block',fontWeight:600,fontSize:13,color:'#334155',marginBottom:6};
 const primary={background:'#2457d6',color:'#fff',border:0,borderRadius:8,padding:'10px 15px',fontWeight:700,cursor:'pointer'};
@@ -98,14 +98,8 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
  const changeStudent=value=>{const st=students.find(x=>x.id===value);const nextType=feeType==='Monthly Van Fee'&&!studentHasVan(st)?'Monthly School Fee':feeType;setStudentId(value);setFeeType(nextType);setMonths([]);setVanMonths([]);setIncludeVanTogether(false);setAmount(st?String(feeAmountFor(st,nextType)||''):'');setError('');};
  const changeFeeType=value=>{setFeeType(value);setMonths([]);setVanMonths([]);setIncludeVanTogether(false);setAmount(selectedStudent?String(feeAmountFor(selectedStudent,value)||''):'');};
  const changeYear=value=>{setYear(value);setMonths([]);};
- // Use the exact same student/session transaction set shown in
- // "All Payment Transactions". Each transaction's date is applied to every
- // month listed on that transaction, including multi-month payments.
- const studentSessionTransactions=(sid,session)=>activePayments.filter(p=>p.studentId===sid&&paymentBelongsToSession(p,session));
- const transactionMonths=p=>{const raw=p?.months;const values=Array.isArray(raw)?raw:String(raw||'').split(',');return values.map(x=>String(x||'').trim().toLowerCase()).filter(Boolean);};
- const monthlyPaymentRecords=(sid,type,session)=>studentSessionTransactions(sid,session).filter(p=>String(p.feeType||'').trim().toLowerCase()===String(type||'').trim().toLowerCase()&&String(p.status||'paid').toLowerCase()!=='cancelled');
- const paidMonthsFor=(sid,type,session)=>monthlyPaymentRecords(sid,type,session).flatMap(transactionMonths);
- const paymentDatesForMonth=(sid,type,session,month)=>{const wanted=String(month||'').trim().toLowerCase();const matches=monthlyPaymentRecords(sid,type,session).filter(p=>transactionMonths(p).includes(wanted));const dates=[...new Set(matches.map(p=>paymentDateValue(p)).filter(Boolean))].sort();return dates.join(', ')||'—';};
+ const paidMonthsFor=(sid,type,session)=>activePayments.filter(p=>p.studentId===sid&&p.feeType===type&&paymentBelongsToSession(p,session)).flatMap(p=>String(p.months||'').split(',').map(x=>x.trim()).filter(Boolean));
+ const monthlyPaymentFor=(sid,type,session,month)=>{const norm=v=>String(v||'').trim().toLowerCase();const matches=activePayments.filter(p=>{if(p.studentId!==sid||p.status==='cancelled'||norm(p.feeType)!==norm(type)||!paymentBelongsToSession(p,session))return false;const raw=p.months;const list=Array.isArray(raw)?raw.flatMap(v=>String(v||'').split(',')):String(raw||'').split(',');return list.some(v=>norm(v)===norm(month));});return matches.sort((a,b)=>String(paymentDateValue(b)||'').localeCompare(String(paymentDateValue(a)||'')))[0]||null;};
  const monthsDueThrough=(session,student)=>{
   const start=Number(String(session).slice(0,4));
   const now=new Date();
@@ -441,7 +435,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
  const saveDiscount=async e=>{e.preventDefault();const st=students.find(s=>s.id===discountStudent);const value=Number(discountAmount);if(!st)return setError('Select student.');if(!(value>0))return setError('Enter a valid discount amount.');if(!discountReason.trim())return setError('Please enter a reason for the discount.');try{await addDoc(collection(db,'feeDiscounts'),{schoolId,studentId:st.id,studentName:st.name||'',admissionNo:st.admissionNo||'',className:st.className||'',amount:value,reason:discountReason.trim(),academicYear:year,createdAt:serverTimestamp()});setMessage('Discount saved.');setDiscountAmount('');setDiscountReason('');}catch(e){setError(e.message);}};
  const duesStudentText=(st,detail,monthly,session)=>{
   const lines=[schoolName||'School Manager Pro','FEE DUES STATEMENT',`Student: ${st.name||'—'}`,`Class: ${st.className||'—'}`,`Father: ${st.fatherName||'—'}`,`Mobile: ${st.phone||st.whatsapp||'—'}`,`Academic Session: ${session}`,'MONTH-WISE FEE STATUS'];
-  monthly.forEach(r=>lines.push(`${r.month} | ${r.feeName} | ${r.status||'—'} | ${r.paymentDate||'—'}`));
+  monthly.forEach(r=>lines.push(`${r.month} | ${r.feeName} | ${r.status||'—'} | ${r.paymentDate||'—'} | ${r.status==='Remaining'?money(r.amount):r.status==='Paid'?'Paid':'—'}`));
   lines.push('ANNUAL / ONE-TIME PENDING FEES');
   detail.lines.filter(x=>x.month==='Annual / One-time').forEach(x=>lines.push(`${x.type}: ${money(x.amount)}`));
   lines.push('CATEGORY-WISE TOTAL PENDING');
@@ -467,7 +461,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
  const ledgerPayments=ledgerStudent?activePayments.filter(p=>p.studentId===ledgerStudent.id&&p.academicYear===year).sort((a,b)=>String(b.paymentDate||'').localeCompare(String(a.paymentDate||''))):[];
  const ledgerAllPayments=ledgerStudent?activePayments.filter(p=>p.studentId===ledgerStudent.id).sort((a,b)=>String(b.paymentDate||'').localeCompare(String(a.paymentDate||''))):[];
  const ledgerDue=ledgerStudent?feeDueDetails(ledgerStudent,year):null;
- const ledgerMonthlyStatus=ledgerStudent&&!ledgerDue?.missingStructure?(()=>{const saved=ledgerStudent.feeConfig||{};const matchesSaved=String(saved.academicYear||ledgerStudent.academicYear||'')===String(year);const structure=structures.find(x=>x.className===ledgerStudent.className&&x.academicYear===year);const source=matchesSaved?{monthlyFee:saved.monthlySchoolFee,vanFee:saved.transportOpted?saved.monthlyVanFee:0}:structure;if(!source)return [];const dueMonths=new Set(monthsDueThrough(year,ledgerStudent));const schoolPaid=new Set(paidMonthsFor(ledgerStudent.id,'Monthly School Fee',year));const vanPaid=new Set(paidMonthsFor(ledgerStudent.id,'Monthly Van Fee',year));const dateForMonth=(type,month)=>paymentDatesForMonth(ledgerStudent.id,type,year,month);const vanStart=vanStartMonthFor(ledgerStudent);const out=[];monthNames.forEach(month=>{const schoolRate=Number(source.monthlyFee||0);if(schoolRate>0){const status=schoolPaid.has(month)?'Paid':dueMonths.has(month)?'Remaining':'';out.push({month,feeName:'School Fee',status,amount:status==='Remaining'?schoolRate:0,paymentDate:status==='Paid'?dateForMonth('Monthly School Fee',month):'—'});}const vanRate=Number(source.vanFee||0);if(vanRate>0&&monthIndex(month)>=monthIndex(vanStart)){const status=vanPaid.has(month)?'Paid':dueMonths.has(month)?'Remaining':'';out.push({month,feeName:'Van Fee',status,amount:status==='Remaining'?vanRate:0,paymentDate:status==='Paid'?dateForMonth('Monthly Van Fee',month):'—'});}});return out;})():[];
+ const ledgerMonthlyStatus=ledgerStudent&&!ledgerDue?.missingStructure?(()=>{const saved=ledgerStudent.feeConfig||{};const matchesSaved=String(saved.academicYear||ledgerStudent.academicYear||'')===String(year);const structure=structures.find(x=>x.className===ledgerStudent.className&&x.academicYear===year);const source=matchesSaved?{monthlyFee:saved.monthlySchoolFee,vanFee:saved.transportOpted?saved.monthlyVanFee:0}:structure;if(!source)return [];const dueMonths=new Set(monthsDueThrough(year,ledgerStudent));const schoolPaid=new Set(paidMonthsFor(ledgerStudent.id,'Monthly School Fee',year));const vanPaid=new Set(paidMonthsFor(ledgerStudent.id,'Monthly Van Fee',year));const dateForMonth=(type,month)=>{const matches=activePayments.filter(p=>p.studentId===ledgerStudent.id&&paymentBelongsToSession(p,year)&&p.status!=='cancelled'&&p.feeType===type&&String(p.months||'').split(',').map(x=>x.trim()).includes(month));return [...new Set(matches.map(paymentDateValue).filter(Boolean))].sort().join(', ')||'—';};const vanStart=vanStartMonthFor(ledgerStudent);const out=[];monthNames.forEach(month=>{const schoolRate=Number(source.monthlyFee||0);if(schoolRate>0){const status=schoolPaid.has(month)?'Paid':dueMonths.has(month)?'Remaining':'';out.push({month,feeName:'School Fee',status,amount:status==='Remaining'?schoolRate:0,paymentDate:status==='Paid'?dateForMonth('Monthly School Fee',month):'—'});}const vanRate=Number(source.vanFee||0);if(vanRate>0&&monthIndex(month)>=monthIndex(vanStart)){const status=vanPaid.has(month)?'Paid':dueMonths.has(month)?'Remaining':'';out.push({month,feeName:'Van Fee',status,amount:status==='Remaining'?vanRate:0,paymentDate:status==='Paid'?dateForMonth('Monthly Van Fee',month):'—'});}});return out;})():[];
  const ledgerText=()=>{if(!ledgerStudent)return '';const lines=[schoolName||'School Manager Pro','STUDENT LEDGER',`Student: ${ledgerStudent.name||'—'}`,`Admission No: ${ledgerStudent.admissionNo||'—'}`,`Class: ${ledgerStudent.className||'—'}`,`Father: ${ledgerStudent.fatherName||'—'}`,`Mobile: ${ledgerStudent.phone||ledgerStudent.whatsapp||'—'}`,`Academic Session: ${year}`,`Total Paid This Session: ${money(ledgerPayments.reduce((a,p)=>a+Number(p.amount||0),0))}`,`Gross Pending: ${money(ledgerDue?.gross??ledgerDue?.grand??0)}`,`Discount / Scholarship: ${money(ledgerDue?.discountApplied||0)}`,`Remaining This Session: ${money(ledgerDue?.grand||0)}`,'MONTH-WISE STATUS'];ledgerMonthlyStatus.forEach(x=>lines.push(`${x.month} | ${x.feeName} | ${x.status||'—'} | ${x.paymentDate||'—'} | ${x.status==='Remaining'?money(x.amount):x.status==='Paid'?'Paid':'—'}`));lines.push('PAYMENT HISTORY');ledgerPayments.forEach(x=>lines.push(`${x.paymentDate||'—'} | ${x.feeType||'—'} | ${money(x.amount)} | ${x.paymentMode||'—'} | ${x.receiptNo||'—'}`));return lines.join('\n');};
  const ledgerShare=async()=>{const text=ledgerText();if(!text)return;if(navigator.share){try{await navigator.share({title:`Student Ledger - ${ledgerStudent.name}`,text});}catch(_){}}else{try{await navigator.clipboard.writeText(text);setMessage('Student Ledger copied. You can share it now.');}catch(_){setMessage('Sharing is not available in this browser.');}}};
  const ledgerCopy=async()=>{try{await navigator.clipboard.writeText(ledgerText());setMessage('Student Ledger copied successfully.');}catch(_){setMessage('Copy is not available in this browser.');}};
@@ -573,20 +567,21 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
     const dueMonths=new Set(monthsDueThrough(year,chosen));
     const schoolPaid=new Set(paidMonthsFor(chosen.id,'Monthly School Fee',year));
     const vanPaid=new Set(paidMonthsFor(chosen.id,'Monthly Van Fee',year));
-    const dateForMonth=(type,month)=>paymentDatesForMonth(chosen.id,type,year,month);
+    const dateForMonth=(type,month)=>paymentDateValue(monthlyPaymentFor(chosen.id,type,year,month))||'—';
     const vanStart=vanStartMonthFor(chosen);
     const rows=[];
     monthNames.forEach(month=>{
-     const add=(feeName,rate,paidSet)=>{
+     const add=(displayName,type,rate,paidSet)=>{
       const amount=Number(rate||0);
       if(amount<=0)return;
+      const transaction=monthlyPaymentFor(chosen.id,type,year,month);
       let status='';
-      if(paidSet.has(month))status='Paid';
+      if(transaction||paidSet.has(month))status='Paid';
       else if(dueMonths.has(month))status='Remaining';
-      rows.push({month,feeName,status,amount:status==='Remaining'?amount:0,paymentDate:status==='Paid'?dateForMonth(feeName==='Van Fee'?'Monthly Van Fee':'Monthly School Fee',month):'—'});
+      rows.push({month,feeName:transaction?.feeType||displayName,status,amount:status==='Remaining'?amount:0,paymentDate:status==='Paid'?(paymentDateValue(transaction)||dateForMonth(type,month)):'—'});
      };
-     add('School Fee',feeSource.monthlyFee,schoolPaid);
-     if(monthIndex(month)>=monthIndex(vanStart))add('Van Fee',feeSource.vanFee,vanPaid);
+     add('Monthly School Fee','Monthly School Fee',feeSource.monthlyFee,schoolPaid);
+     if(monthIndex(month)>=monthIndex(vanStart))add('Monthly Van Fee','Monthly Van Fee',feeSource.vanFee,vanPaid);
     });
     return rows;
    })():[];
