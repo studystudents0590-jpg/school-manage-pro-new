@@ -3,7 +3,24 @@ import { addDoc, collection, doc, onSnapshot, query, serverTimestamp, updateDoc,
 import { db } from './firebase';
 import { CLASS_OPTIONS, getClassLabel, getClassOptionsWithLegacy, normalizeClassKey } from './classSystem';
 const money=n=>'₹'+Number(n||0).toLocaleString('en-IN',{maximumFractionDigits:2});
-const paymentDateValue=p=>{const raw=p?.paymentDate||p?.entryCreatedAt||p?.createdAt; if(!raw)return ''; if(typeof raw==='string')return raw.slice(0,10); if(typeof raw?.toDate==='function')return raw.toDate().toISOString().slice(0,10); if(typeof raw?.seconds==='number')return new Date(raw.seconds*1000).toISOString().slice(0,10); return '';};
+const paymentDateValue=p=>{
+ const raw=p?.paymentDate??p?.entryCreatedAt??p?.createdAt;
+ if(!raw)return '';
+ if(typeof raw==='string')return raw.trim().slice(0,10);
+ if(raw instanceof Date&&!Number.isNaN(raw.getTime()))return `${raw.getFullYear()}-${String(raw.getMonth()+1).padStart(2,'0')}-${String(raw.getDate()).padStart(2,'0')}`;
+ let date=null;
+ try{if(typeof raw?.toDate==='function')date=raw.toDate();else if(typeof raw?.seconds==='number')date=new Date(raw.seconds*1000);else if(typeof raw?._seconds==='number')date=new Date(raw._seconds*1000);else if(typeof raw==='number')date=new Date(raw);}catch(_){date=null;}
+ if(date instanceof Date&&!Number.isNaN(date.getTime()))return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+ return '';
+};
+const paymentMonthList=p=>String(p?.months||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
+const paymentMatchesSession=(p,session)=>{
+ const target=String(session||'').trim();
+ if(!target)return false;
+ if(String(p?.academicYear||'').trim()===target)return true;
+ const date=paymentDateValue(p);const start=Number(target.slice(0,4));
+ return Number.isFinite(start)&&date>=`${start}-04-01`&&date<=`${start+1}-03-31`;
+};
 const inputStyle={width:'100%',padding:11,border:'1px solid #cbd5e1',borderRadius:8,boxSizing:'border-box',fontSize:14,background:'#fff'};
 const labelStyle={display:'block',fontWeight:600,fontSize:13,color:'#334155',marginBottom:6};
 const primary={background:'#2457d6',color:'#fff',border:0,borderRadius:8,padding:'10px 15px',fontWeight:700,cursor:'pointer'};
@@ -86,7 +103,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
  const studentPaid=studentPayments.reduce((a,p)=>a+Number(p.amount||0),0);
  const monthNames=['April','May','June','July','August','September','October','November','December','January','February','March'];
  const monthlyFeeType=feeType==='Monthly School Fee'||feeType==='Monthly Van Fee';
- const paymentBelongsToSession=(p,session)=>{if(p.academicYear)return String(p.academicYear)===String(session);const date=String(p.paymentDate||'');const start=Number(String(session).slice(0,4));return Number.isFinite(start)&&date>=`${start}-04-01`&&date<=`${start+1}-03-31`;};
+ const paymentBelongsToSession=(p,session)=>paymentMatchesSession(p,session);
  const paidMonths=activePayments.filter(p=>p.studentId===studentId&&p.feeType===feeType&&paymentBelongsToSession(p,year)).flatMap(p=>String(p.months||'').split(',').map(x=>x.trim()).filter(Boolean));
  const toggleMonth=m=>setMonths(old=>old.includes(m)?old.filter(x=>x!==m):[...old,m]);
  const changeCollectionClass=value=>{setCollectionClass(value);setStudentId('');setStudentSearch('');setMonths([]);setAmount('');setError('');};
@@ -98,7 +115,8 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
  const changeStudent=value=>{const st=students.find(x=>x.id===value);const nextType=feeType==='Monthly Van Fee'&&!studentHasVan(st)?'Monthly School Fee':feeType;setStudentId(value);setFeeType(nextType);setMonths([]);setVanMonths([]);setIncludeVanTogether(false);setAmount(st?String(feeAmountFor(st,nextType)||''):'');setError('');};
  const changeFeeType=value=>{setFeeType(value);setMonths([]);setVanMonths([]);setIncludeVanTogether(false);setAmount(selectedStudent?String(feeAmountFor(selectedStudent,value)||''):'');};
  const changeYear=value=>{setYear(value);setMonths([]);};
- const paidMonthsFor=(sid,type,session)=>activePayments.filter(p=>p.studentId===sid&&p.feeType===type&&paymentBelongsToSession(p,session)).flatMap(p=>String(p.months||'').split(',').map(x=>x.trim()).filter(Boolean));
+ const monthlyPaymentRecords=(sid,type,session,month)=>activePayments.filter(p=>p.studentId===sid&&p.feeType===type&&paymentBelongsToSession(p,session)&&(!month||paymentMonthList(p).includes(String(month).trim().toLowerCase())));
+ const paidMonthsFor=(sid,type,session)=>monthlyPaymentRecords(sid,type,session).flatMap(p=>paymentMonthList(p));
  const monthsDueThrough=(session,student)=>{
   const start=Number(String(session).slice(0,4));
   const now=new Date();
@@ -120,7 +138,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
   const transportOpted=Boolean(saved.transportOpted===true||saved.transportOpted==='Yes'||st.transportOpted===true||st.transportOpted==='Yes');
   const normalizedFeeSource={...feeSource,vanFee:transportOpted?Number(feeSource.vanFee||0):0};
   const dueMonths=monthsDueThrough(session,st);
-  const paidFor=(type)=>activePayments.filter(p=>p.studentId===st.id&&p.academicYear===session&&p.feeType===type);
+  const paidFor=(type)=>activePayments.filter(p=>p.studentId===st.id&&paymentBelongsToSession(p,session)&&p.feeType===type);
   const paidMonthSet=(type)=>new Set(paidFor(type).flatMap(p=>String(p.months||'').split(',').map(x=>x.trim()).filter(Boolean)));
   const lines=[];
   const addMonthly=(type,label,rate)=>{const paidSet=paidMonthSet(type);const eligible=type==='Monthly Van Fee'?dueMonths.filter(m=>monthIndex(m)>=monthIndex(vanStartMonthFor(st))):dueMonths;eligible.forEach(m=>{if(!paidSet.has(m)&&Number(rate||0)>0)lines.push({month:m,type:label,amount:Number(rate||0)});});};
@@ -460,7 +478,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
  const ledgerPayments=ledgerStudent?activePayments.filter(p=>p.studentId===ledgerStudent.id&&p.academicYear===year).sort((a,b)=>String(b.paymentDate||'').localeCompare(String(a.paymentDate||''))):[];
  const ledgerAllPayments=ledgerStudent?activePayments.filter(p=>p.studentId===ledgerStudent.id).sort((a,b)=>String(b.paymentDate||'').localeCompare(String(a.paymentDate||''))):[];
  const ledgerDue=ledgerStudent?feeDueDetails(ledgerStudent,year):null;
- const ledgerMonthlyStatus=ledgerStudent&&!ledgerDue?.missingStructure?(()=>{const saved=ledgerStudent.feeConfig||{};const matchesSaved=String(saved.academicYear||ledgerStudent.academicYear||'')===String(year);const structure=structures.find(x=>x.className===ledgerStudent.className&&x.academicYear===year);const source=matchesSaved?{monthlyFee:saved.monthlySchoolFee,vanFee:saved.transportOpted?saved.monthlyVanFee:0}:structure;if(!source)return [];const dueMonths=new Set(monthsDueThrough(year,ledgerStudent));const schoolPaid=new Set(paidMonthsFor(ledgerStudent.id,'Monthly School Fee',year));const vanPaid=new Set(paidMonthsFor(ledgerStudent.id,'Monthly Van Fee',year));const dateForMonth=(type,month)=>{const matches=activePayments.filter(p=>p.studentId===ledgerStudent.id&&paymentBelongsToSession(p,year)&&p.status!=='cancelled'&&p.feeType===type&&String(p.months||'').split(',').map(x=>x.trim()).includes(month));return [...new Set(matches.map(paymentDateValue).filter(Boolean))].sort().join(', ')||'—';};const vanStart=vanStartMonthFor(ledgerStudent);const out=[];monthNames.forEach(month=>{const schoolRate=Number(source.monthlyFee||0);if(schoolRate>0){const status=schoolPaid.has(month)?'Paid':dueMonths.has(month)?'Remaining':'';out.push({month,feeName:'School Fee',status,amount:status==='Remaining'?schoolRate:0,paymentDate:status==='Paid'?dateForMonth('Monthly School Fee',month):'—'});}const vanRate=Number(source.vanFee||0);if(vanRate>0&&monthIndex(month)>=monthIndex(vanStart)){const status=vanPaid.has(month)?'Paid':dueMonths.has(month)?'Remaining':'';out.push({month,feeName:'Van Fee',status,amount:status==='Remaining'?vanRate:0,paymentDate:status==='Paid'?dateForMonth('Monthly Van Fee',month):'—'});}});return out;})():[];
+ const ledgerMonthlyStatus=ledgerStudent&&!ledgerDue?.missingStructure?(()=>{const saved=ledgerStudent.feeConfig||{};const matchesSaved=String(saved.academicYear||ledgerStudent.academicYear||'')===String(year);const structure=structures.find(x=>x.className===ledgerStudent.className&&x.academicYear===year);const source=matchesSaved?{monthlyFee:saved.monthlySchoolFee,vanFee:saved.transportOpted?saved.monthlyVanFee:0}:structure;if(!source)return [];const dueMonths=new Set(monthsDueThrough(year,ledgerStudent));const schoolPaid=new Set(paidMonthsFor(ledgerStudent.id,'Monthly School Fee',year));const vanPaid=new Set(paidMonthsFor(ledgerStudent.id,'Monthly Van Fee',year));const dateForMonth=(type,month)=>{const matches=monthlyPaymentRecords(ledgerStudent.id,type,year,month);return [...new Set(matches.map(paymentDateValue).filter(Boolean))].sort().join(', ')||'—';};const vanStart=vanStartMonthFor(ledgerStudent);const out=[];monthNames.forEach(month=>{const schoolRate=Number(source.monthlyFee||0);if(schoolRate>0){const status=schoolPaid.has(month)?'Paid':dueMonths.has(month)?'Remaining':'';out.push({month,feeName:'School Fee',status,amount:status==='Remaining'?schoolRate:0,paymentDate:status==='Paid'?dateForMonth('Monthly School Fee',month):'—'});}const vanRate=Number(source.vanFee||0);if(vanRate>0&&monthIndex(month)>=monthIndex(vanStart)){const status=vanPaid.has(month)?'Paid':dueMonths.has(month)?'Remaining':'';out.push({month,feeName:'Van Fee',status,amount:status==='Remaining'?vanRate:0,paymentDate:status==='Paid'?dateForMonth('Monthly Van Fee',month):'—'});}});return out;})():[];
  const ledgerText=()=>{if(!ledgerStudent)return '';const lines=[schoolName||'School Manager Pro','STUDENT LEDGER',`Student: ${ledgerStudent.name||'—'}`,`Admission No: ${ledgerStudent.admissionNo||'—'}`,`Class: ${ledgerStudent.className||'—'}`,`Father: ${ledgerStudent.fatherName||'—'}`,`Mobile: ${ledgerStudent.phone||ledgerStudent.whatsapp||'—'}`,`Academic Session: ${year}`,`Total Paid This Session: ${money(ledgerPayments.reduce((a,p)=>a+Number(p.amount||0),0))}`,`Gross Pending: ${money(ledgerDue?.gross??ledgerDue?.grand??0)}`,`Discount / Scholarship: ${money(ledgerDue?.discountApplied||0)}`,`Remaining This Session: ${money(ledgerDue?.grand||0)}`,'MONTH-WISE STATUS'];ledgerMonthlyStatus.forEach(x=>lines.push(`${x.month} | ${x.feeName} | ${x.status||'—'} | ${x.paymentDate||'—'} | ${x.status==='Remaining'?money(x.amount):x.status==='Paid'?'Paid':'—'}`));lines.push('PAYMENT HISTORY');ledgerPayments.forEach(x=>lines.push(`${x.paymentDate||'—'} | ${x.feeType||'—'} | ${money(x.amount)} | ${x.paymentMode||'—'} | ${x.receiptNo||'—'}`));return lines.join('\n');};
  const ledgerShare=async()=>{const text=ledgerText();if(!text)return;if(navigator.share){try{await navigator.share({title:`Student Ledger - ${ledgerStudent.name}`,text});}catch(_){}}else{try{await navigator.clipboard.writeText(text);setMessage('Student Ledger copied. You can share it now.');}catch(_){setMessage('Sharing is not available in this browser.');}}};
  const ledgerCopy=async()=>{try{await navigator.clipboard.writeText(ledgerText());setMessage('Student Ledger copied successfully.');}catch(_){setMessage('Copy is not available in this browser.');}};
@@ -566,7 +584,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
     const dueMonths=new Set(monthsDueThrough(year,chosen));
     const schoolPaid=new Set(paidMonthsFor(chosen.id,'Monthly School Fee',year));
     const vanPaid=new Set(paidMonthsFor(chosen.id,'Monthly Van Fee',year));
-    const dateForMonth=(type,month)=>{const matches=activePayments.filter(p=>p.studentId===chosen.id&&paymentBelongsToSession(p,year)&&p.status!=='cancelled'&&p.feeType===type&&String(p.months||'').split(',').map(x=>x.trim()).includes(month));return [...new Set(matches.map(paymentDateValue).filter(Boolean))].sort().join(', ')||'—';};
+    const dateForMonth=(type,month)=>{const matches=monthlyPaymentRecords(chosen.id,type,year,month);return [...new Set(matches.map(paymentDateValue).filter(Boolean))].sort().join(', ')||'—';};
     const vanStart=vanStartMonthFor(chosen);
     const rows=[];
     monthNames.forEach(month=>{
