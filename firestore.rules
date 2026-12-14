@@ -774,33 +774,13 @@ service cloud.firestore {
         || teacherCanPerform('Student Ledger', 'View', resource.data.className)
         || teacherCanPerform('Fee Receipts', 'View', resource.data.className)
         || teacherCanPerform('Financial Reports', 'View', resource.data.className);
-      allow create: if isSuperAdmin()
-        || financeCreateForMySchool()
-        || (teacherCanPerform('Fee Collection', 'Add', request.resource.data.className)
-          && request.resource.data.schoolId == teacherDoc().data.schoolId
-          && request.resource.data.studentId is string
-          && request.resource.data.receiptNo is string
-          && request.resource.data.amount is number
-          && (
-            request.resource.data.amount > 0
-            || (request.resource.data.amount < 0
-              && request.resource.data.refundForPaymentId is string
-              && exists(/databases/$(database)/documents/feePayments/$(request.resource.data.refundForPaymentId))
-              && get(/databases/$(database)/documents/feePayments/$(request.resource.data.refundForPaymentId)).data.schoolId == request.resource.data.schoolId
-              && get(/databases/$(database)/documents/feePayments/$(request.resource.data.refundForPaymentId)).data.studentId == request.resource.data.studentId
-              && get(/databases/$(database)/documents/feePayments/$(request.resource.data.refundForPaymentId)).data.className == request.resource.data.className
-              && get(/databases/$(database)/documents/feePayments/$(request.resource.data.refundForPaymentId)).data.amount > 0)
-          ));
-      allow update: if isSuperAdmin()
-        || (belongsToMyActiveSchool(resource.data.schoolId)
-          && request.resource.data.schoolId == resource.data.schoolId)
-        || (teacherCanPerform('Fee Collection', 'Edit', resource.data.className)
-          && request.resource.data.schoolId == resource.data.schoolId
-          && request.resource.data.className == resource.data.className
-          && request.resource.data.studentId == resource.data.studentId);
-      allow delete: if isSuperAdmin()
-        || belongsToMyActiveSchool(resource.data.schoolId)
-        || teacherCanPerform('Fee Collection', 'Delete', resource.data.className);
+      // Single payment-entry authority: School Admin for the active school.
+      // App Owner, Teacher, Parent and Student panels remain read-only for fee records.
+      allow create: if financeCreateForMySchool()
+        && request.resource.data.studentId is string
+        && request.resource.data.receiptNo is string
+        && request.resource.data.amount is number;
+      allow update, delete: if belongsToMyActiveSchool(resource.data.schoolId);
     }
     // Append-only fee audit history. Teacher writes are tied to the matching
     // Fee Collection action and the teacher's assigned class.
