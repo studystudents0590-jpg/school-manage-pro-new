@@ -444,7 +444,23 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
  };
  const duesStudentHtml=(st,detail,monthly,session)=>{
   const esc=escapeHtml;
-  return `<h2>FEE DUES STATEMENT</h2><div class="meta"><b>Student:</b> ${esc(st.name)} &nbsp; <b>Class:</b> ${esc(st.className)}<br/><b>Father:</b> ${esc(st.fatherName||'—')} &nbsp; <b>Mobile:</b> ${esc(st.phone||st.whatsapp||'—')}<br/><b>Academic Session:</b> ${esc(session)}</div><h3>Month-wise Fee Status</h3><table><thead><tr><th>Month</th><th>Fee Name</th><th>Status</th><th>Amount</th></tr></thead><tbody>${monthly.map(r=>`<tr><td>${esc(r.month)}</td><td>${esc(r.feeName)}</td><td>${esc(r.status||'—')}</td><td>${r.status==='Remaining'?money(r.amount):r.status==='Paid'?'Paid':'—'}</td></tr>`).join('')}</tbody></table><h3>Annual / One-time Fee Status</h3><table><thead><tr><th>Fee Name</th><th>Status</th><th>Payment Date</th><th>Pending Amount</th></tr></thead><tbody>${(detail.oneTimeDetails||[]).map(x=>`<tr><td>${esc(x.type)}</td><td>${esc(x.status)}</td><td>${esc(x.paymentDates.length?x.paymentDates.join(', '):'—')}</td><td>${money(x.due)}</td></tr>`).join('')}</tbody></table><h3>Category-wise Total Pending</h3><table><thead><tr><th>Fee Category</th><th>Total Pending</th></tr></thead><tbody>${Object.entries(detail.totals||{}).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${money(v)}</td></tr>`).join('')}</tbody></table>${detail.discountApplied>0?`<div class="total"><b>Discount / Scholarship</b><strong>-${money(detail.discountApplied)}</strong></div>`:''}<div class="total"><b>Grand Total Due</b><strong>${money(detail.grand)}</strong></div>`;
+  const generatedOn=new Date().toLocaleDateString('en-GB');
+  const monthlyRows=monthly.map(r=>{
+   const dates=(r.paymentDates||[]).map(d=>{const dt=new Date(`${String(d).slice(0,10)}T00:00:00`);return Number.isNaN(dt.getTime())?d:dt.toLocaleDateString('en-GB');});
+   return `<tr><td>${esc(r.month)}</td><td>${esc(r.feeName||'—')}</td><td>${esc(r.status||'—')}</td><td>${esc(dates.length?dates.join(', '):'—')}</td></tr>`;
+  }).join('');
+  const oneTime=[...(detail.oneTimeDetails||[])];
+  // Include one-time fee categories that have payment records even when an older
+  // student fee setup did not retain the configured charge (e.g. Exam Fee).
+  const aliases={'Exam Fee':['Exam Fee','Exam'],'Admission Fee':['Admission Fee'],'Renewal Fee':['Renewal Fee'],'Other Fee':['Other Fee']};
+  Object.entries(aliases).forEach(([label,names])=>{
+   const tx=activePayments.filter(p=>p.studentId===st.id&&p.academicYear===session&&names.includes(String(p.feeType||'')));
+   if(tx.length&&!oneTime.some(x=>names.includes(String(x.type||'')))){
+    const paymentDates=[...new Set(tx.map(p=>p.paymentDate).filter(Boolean).map(String))].sort();
+    oneTime.push({type:label,total:tx.reduce((a,p)=>a+Number(p.amount||0),0),paid:tx.reduce((a,p)=>a+Number(p.amount||0),0),due:0,status:'Paid',paymentDates});
+   }
+  });
+  return `<h2>FEE DUES STATEMENT</h2><div class="meta"><b>Student:</b> ${esc(st.name)} &nbsp; <b>Class:</b> ${esc(st.className)}<br/><b>Father:</b> ${esc(st.fatherName||'—')} &nbsp; <b>Mobile:</b> ${esc(st.phone||st.whatsapp||'—')}<br/><b>Academic Session:</b> ${esc(session)}<br/><b>PDF Generated On:</b> ${esc(generatedOn)}</div><h3>Month-wise Fee Status</h3><table><thead><tr><th>Month</th><th>Fee Name</th><th>Status</th><th>Payment Date</th></tr></thead><tbody>${monthlyRows}</tbody></table><h3>Annual / One-time Fee Status</h3><table><thead><tr><th>Fee Name</th><th>Status</th><th>Payment Date</th><th>Pending Amount</th></tr></thead><tbody>${oneTime.map(x=>`<tr><td>${esc(x.type)}</td><td>${esc(x.status)}</td><td>${esc((x.paymentDates||[]).map(d=>{const dt=new Date(`${String(d).slice(0,10)}T00:00:00`);return Number.isNaN(dt.getTime())?d:dt.toLocaleDateString('en-GB');}).join(', ')||'—')}</td><td>${money(x.due)}</td></tr>`).join('')}</tbody></table><h3>Category-wise Total Pending</h3><table><thead><tr><th>Fee Category</th><th>Total Pending</th></tr></thead><tbody>${Object.entries(detail.totals||{}).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${money(v)}</td></tr>`).join('')}</tbody></table>${detail.discountApplied>0?`<div class="total"><b>Discount / Scholarship</b><strong>-${money(detail.discountApplied)}</strong></div>`:''}<div class="total"><b>Grand Total Due</b><strong>${money(detail.grand)}</strong></div>`;
  };
  const duesPrint=(st,detail,monthly,session)=>{
   const w=window.open('','_blank');if(!w){alert('Please allow pop-ups to print or save PDF.');return;}
@@ -573,7 +589,11 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
       let status='';
       if(paidSet.has(month))status='Paid';
       else if(dueMonths.has(month))status='Remaining';
-      rows.push({month,feeName,status,amount:status==='Remaining'?amount:0});
+      const feeType=feeName==='School Fee'?'Monthly School Fee':'Monthly Van Fee';
+      const paymentDates=[...new Set(activePayments
+       .filter(p=>p.studentId===chosen.id&&p.academicYear===year&&p.feeType===feeType&&String(p.months||'').split(',').map(x=>x.trim()).includes(month))
+       .map(p=>p.paymentDate).filter(Boolean).map(String))].sort();
+      rows.push({month,feeName,status,amount:status==='Remaining'?amount:0,paymentDates});
      };
      add('School Fee',feeSource.monthlyFee,schoolPaid);
      if(monthIndex(month)>=monthIndex(vanStart))add('Van Fee',feeSource.vanFee,vanPaid);
