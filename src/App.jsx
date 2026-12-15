@@ -545,19 +545,26 @@ export default function App(){
   const schoolInfo=schools.find(x=>x.id===targetSchool);if(!schoolInfo){setStudentImportError('Selected school could not be verified.');return;}
   setStudentImportBusy(true);setStudentImportError('');
   try{
-   const existing=students.map(x=>`${String(x.name||'').trim().toLowerCase()}|${String(x.className||'').trim().toLowerCase()}`);
-   const seen=new Set(existing);const fresh=[];let duplicates=0;
-   for(const item of studentImportRows){const key=`${item.name.trim().toLowerCase()}|${item.className.trim().toLowerCase()}`;if(seen.has(key)){duplicates++;continue;}seen.add(key);fresh.push(item);}
-   for(let i=0;i<fresh.length;i+=400){const batch=writeBatch(db);fresh.slice(i,i+400).forEach(item=>{const ref=doc(collection(db,'students'));batch.set(ref,{name:item.name.trim(),className:item.className.trim(),fatherName:item.fatherName||'',motherName:item.motherName||'',address:item.address||'',schoolId:targetSchool,schoolName:schoolInfo.name||profile.schoolName||'',schoolCode:schoolInfo.code||'',status:'Active',section:'',admissionNo:'',penNumber:'',academicYear:'2026-27',admissionType:'New Admission',admissionFee:0,renewalFee:0,examFee:0,monthlySchoolFee:0,transportOpted:'No',monthlyVanFee:0,otherFeeAmount:0,feeConfig:{academicYear:'2026-27',admissionFee:0,examFee:0,monthlySchoolFee:0,transportOpted:false,monthlyVanFee:0,otherFeeAmount:0},importSource:'csv-student-import',importBatchId:`${targetSchool}-${Date.now()}`,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});});await batch.commit();}
-   setShowStudentImport(false);setStudentImportRows([]);setStudentImportFile('');setStudentImportError('');alert(`${fresh.length} students imported into ${schoolInfo.name}. ${duplicates} duplicate name/class records skipped. You can remove imported students later from this school.`);
+   // Do not compare names globally or within the selected school: identical names/classes are valid records.
+   // Every import receives its own batch ID so only that batch can later be removed.
+   const batchId=`${targetSchool}-${user.uid}-${Date.now()}`;
+   for(let i=0;i<studentImportRows.length;i+=400){const batch=writeBatch(db);studentImportRows.slice(i,i+400).forEach(item=>{const ref=doc(collection(db,'students'));batch.set(ref,{name:item.name.trim(),className:item.className.trim(),fatherName:item.fatherName||'',motherName:item.motherName||'',address:item.address||'',schoolId:targetSchool,schoolName:schoolInfo.name||profile.schoolName||'',schoolCode:schoolInfo.code||'',status:'Active',section:'',admissionNo:'',penNumber:'',academicYear:'2026-27',admissionType:'New Admission',admissionFee:0,renewalFee:0,examFee:0,monthlySchoolFee:0,transportOpted:'No',monthlyVanFee:0,otherFeeAmount:0,feeConfig:{academicYear:'2026-27',admissionFee:0,examFee:0,monthlySchoolFee:0,transportOpted:false,monthlyVanFee:0,otherFeeAmount:0},importSource:'csv-student-import',importBatchId:batchId,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});});await batch.commit();}
+   setShowStudentImport(false);setStudentImportRows([]);setStudentImportFile('');setStudentImportError('');alert(`${studentImportRows.length} students imported into ${schoolInfo.name}. Identical names and classes are allowed. You can remove this import batch later.`);
   }catch(err){console.error('Student CSV import failed:',err);setStudentImportError(err?.message||'Import failed. Please check permissions and try again.');}
   finally{setStudentImportBusy(false);}
  };
  const removeImportedStudents=async()=>{
+  if(isTeacher||!profile||!['superadmin','schooladmin'].includes(profile.role)){alert('Only App Owner or School Admin can remove imported students.');return;}
   const targetSchool=isSuper?school:profile?.schoolId;if(!targetSchool||targetSchool==='All Schools')return;
-  const imported=students.filter(x=>x.schoolId===targetSchool&&x.importSource==='csv-student-import');if(!imported.length){alert('No CSV-imported students found in this school.');return;}
-  if(!window.confirm(`Remove all ${imported.length} CSV-imported students from this school? Other students and schools will not be affected.`))return;
-  try{for(let i=0;i<imported.length;i+=400){const batch=writeBatch(db);imported.slice(i,i+400).forEach(st=>batch.delete(doc(db,'students',st.id)));await batch.commit();}alert(`${imported.length} imported students removed from this school.`);}catch(err){alert(err?.message||'Could not remove imported students.');}
+  const imported=students.filter(x=>x.schoolId===targetSchool&&x.importSource==='csv-student-import'&&x.importBatchId);
+  const batches=[...new Map(imported.map(x=>[x.importBatchId,{id:x.importBatchId,count:imported.filter(y=>y.importBatchId===x.importBatchId).length,createdAt:x.createdAt}])).values()];
+  if(!batches.length){alert('No removable CSV import batches found in this school.');return;}
+  const choices=batches.map((b,i)=>`${i+1}. ${b.count} students — ${b.id}`).join('\n');
+  const answer=window.prompt(`Choose the import batch to remove by number. Only this batch in the selected school will be deleted:\n${choices}`,'1');
+  if(answer===null)return;const index=Number(answer)-1;if(!Number.isInteger(index)||index<0||index>=batches.length){alert('Invalid batch number. Nothing was removed.');return;}
+  const selected=batches[index];
+  if(!window.confirm(`Permanently remove only ${selected.count} students from this import batch in this school? Other batches, manually added students and other schools will not be affected.`))return;
+  try{for(let i=0;i<selected.count;i+=400){const batch=writeBatch(db);imported.filter(st=>st.importBatchId===selected.id).slice(i,i+400).forEach(st=>batch.delete(doc(db,'students',st.id)));await batch.commit();}alert(`${selected.count} students from the selected import batch were removed.`);}catch(err){alert(err?.message||'Could not remove selected import batch.');}
  };
  const openNewStudent=()=>{if(isTeacher&&!teacherAllowedClasses.length){setStudentError('School Admin ne aapko koi Class Access assign nahi kiya hai.');return;}if(isTeacher&&!teacherCanAction('Admission','Add')){setStudentError('School Admin ne aapko Admission Add permission nahi di hai.');return;}if(isSuper&&school==='All Schools'){setStudentError('Select one school before adding a student.');return;}setEditingStudent(null);setStudentForm({...blankStudent,admissionNo:'SMP-'+Date.now().toString().slice(-6)});setShowStudentForm(true);};
  const openEditStudent=s=>{if(isTeacher&&!teacherCanAction('Admission','Edit',s.className)){setStudentError('Aapko is class mein Admission Edit permission nahi di gayi hai.');return;}if(isSuper&&school!==s.schoolId){setStudentError('This student does not belong to the selected school.');return;}setEditingStudent(s.id);setStudentForm({...blankStudent,...s});setShowStudentForm(true);};
