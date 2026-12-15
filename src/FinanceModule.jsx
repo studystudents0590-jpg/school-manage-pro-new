@@ -132,7 +132,9 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
   addMonthly('Monthly Van Fee','Van Fee',normalizedFeeSource.vanFee);
   const admissionDate=st.admissionDate||st.admissionOn||st.joiningDate||'';
   const admissionSession=admissionDate?`${String(admissionDate).slice(0,4)}-${String(Number(String(admissionDate).slice(0,4))+1).slice(-2)}`:session;
-  const oneTime=[['Admission Fee','Admission Fee',admissionSession===session?feeSource.admissionFee:0],['Renewal Fee','Renewal Fee',feeSource.renewalFee],['Exam Fee','Exam Fee',feeSource.examFee],['Other Fee','Other Fee',feeSource.otherFee]];
+  const isAdmissionSession=admissionSession===session;
+  const selectedAdmissionType=st.importSource==='csv-student-import'?(st.admissionType||'Renewal'):(isAdmissionSession?'New Admission':'Renewal');
+  const oneTime=[['Admission Fee','Admission Fee',selectedAdmissionType==='New Admission'?feeSource.admissionFee:0],['Renewal Fee','Renewal Fee',selectedAdmissionType==='Renewal'?feeSource.renewalFee:0],['Exam Fee','Exam Fee',feeSource.examFee],['Other Fee','Other Fee',feeSource.otherFee]];
   const oneTimeDetails=oneTime.map(([type,label,charge])=>{
    const total=Math.max(0,Number(charge||0));
    const transactions=paidFor(type);
