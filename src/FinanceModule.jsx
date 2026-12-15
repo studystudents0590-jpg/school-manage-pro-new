@@ -117,7 +117,9 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
   const saved=st.feeConfig||{};
   const structure=structures.find(x=>x.className===st.className&&x.academicYear===session);
   const matchesSaved=String(saved.academicYear||st.academicYear||'')===String(session);
-  const feeSource=matchesSaved?{monthlyFee:saved.monthlySchoolFee??structure?.monthlyFee,vanFee:saved.transportOpted?(saved.monthlyVanFee??structure?.vanFee):0,admissionFee:saved.admissionType==='New Admission'?(saved.admissionFee??structure?.admissionFee):0,renewalFee:saved.admissionType==='Renewal'?(saved.admissionFee??structure?.renewalFee):0,examFee:saved.examFee??st.examFee??structure?.examFee,otherFee:saved.otherFeeAmount??st.otherFeeAmount??structure?.otherFee,otherFeeName:saved.otherFeeName??st.otherFeeName,admissionFeeStatus:saved.admissionFeeStatus??st.admissionFeeStatus,examFeeStatus:saved.examFeeStatus??st.examFeeStatus}:structure;
+  // CSV-imported students intentionally contain zero placeholder fee fields.
+  // Always use the selected school's class fee structure for these records.
+  const feeSource=st.importSource==='csv-student-import'?structure:(matchesSaved?{monthlyFee:saved.monthlySchoolFee??structure?.monthlyFee,vanFee:saved.transportOpted?(saved.monthlyVanFee??structure?.vanFee):0,admissionFee:saved.admissionType==='New Admission'?(saved.admissionFee??structure?.admissionFee):0,renewalFee:saved.admissionType==='Renewal'?(saved.admissionFee??structure?.renewalFee):0,examFee:saved.examFee??st.examFee??structure?.examFee,otherFee:saved.otherFeeAmount??st.otherFeeAmount??structure?.otherFee,otherFeeName:saved.otherFeeName??st.otherFeeName,admissionFeeStatus:saved.admissionFeeStatus??st.admissionFeeStatus,examFeeStatus:saved.examFeeStatus??st.examFeeStatus}:structure);
   if(!feeSource)return {lines:[],totals:{},grand:0,missingStructure:true};
   const transportOpted=Boolean(saved.transportOpted===true||saved.transportOpted==='Yes'||st.transportOpted===true||st.transportOpted==='Yes');
   const normalizedFeeSource={...feeSource,vanFee:transportOpted?Number(feeSource.vanFee||0):0};
@@ -664,7 +666,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
     const saved=st.feeConfig||{};
     const matchesSaved=String(saved.academicYear||st.academicYear||'')===String(year);
     const structure=structures.find(x=>x.className===st.className&&x.academicYear===year);
-    const source=matchesSaved?{monthlyFee:saved.monthlySchoolFee,vanFee:(saved.transportOpted===true||saved.transportOpted==='Yes'||st.transportOpted===true||st.transportOpted==='Yes')?(saved.monthlyVanFee??structure?.vanFee):0}:structure;
+    const source=st.importSource==='csv-student-import'?structure:(matchesSaved?{monthlyFee:saved.monthlySchoolFee,vanFee:(saved.transportOpted===true||saved.transportOpted==='Yes'||st.transportOpted===true||st.transportOpted==='Yes')?(saved.monthlyVanFee??structure?.vanFee):0}:structure);
     if(!source)return [];
     const dueMonths=new Set(monthsDueThrough(year,st));
     const vanStart=vanStartMonthFor(st);
