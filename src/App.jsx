@@ -597,9 +597,6 @@ export default function App(){
    if(editingStudent)await updateDoc(doc(db,'students',editingStudent),payload);
    else {const createdStudent=await addDoc(collection(db,'students'),{...payload,createdAt:serverTimestamp()});savedStudentId=createdStudent.id;}
    studentRecordSaved=true;
-   // The student record is committed independently. Close the form before
-   // attempting Parent Authentication so a login failure cannot make the
-   // School Admin repeat or accidentally overwrite the admission data.
    setShowStudentForm(false);setEditingStudent(null);setStudentForm(blankStudent);
    if(parentLoginPassword){
     const existingStudent=editingStudent?students.find(x=>x.id===editingStudent):null;
@@ -638,7 +635,7 @@ export default function App(){
    if(studentRecordSaved){
     setStudentError('Student details were saved successfully. Parent Login could not be created: '+friendly(e)+'. You can edit the student later without re-entering admission details.');
    }else{
-    setStudentError('Student details could not be saved: '+friendly(e));
+    setStudentError('Student details could not be saved: '+friendly(e)+'. Check that the current School Admin profile and school status match the selected school, then publish the updated firestore.rules.');
    }
   }finally{setSavingStudent(false);}
  };
