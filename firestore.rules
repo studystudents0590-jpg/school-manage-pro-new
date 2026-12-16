@@ -11,28 +11,31 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(request.auth.uid));
     }
     function isSuperAdmin() {
-      return hasUser() && userDoc().data.role == 'superadmin';
+      return hasUser() && userDoc().data.get('role', '') is string && userDoc().data.role.lower() == 'superadmin';
     }
     function isAppOwner() {
       return signedIn()
         && request.auth.uid == 'axjtzbtoMzXJlqHUdUgZykDYgSw2'
         && hasUser()
-        && userDoc().data.role == 'superadmin';
+        && userDoc().data.get('role', '') is string
+        && userDoc().data.role.lower() == 'superadmin';
     }
     function isSchoolAdmin() {
-      return hasUser() && userDoc().data.role == 'schooladmin';
+      return hasUser() && userDoc().data.get('role', '') is string && userDoc().data.role.lower() == 'schooladmin';
     }
     function isTeacher() {
-      return hasUser() && userDoc().data.role == 'teacher';
+      return hasUser() && userDoc().data.get('role', '') is string && userDoc().data.role.lower() == 'teacher';
     }
     function schoolIsActive(schoolId) {
       return schoolId is string
         && exists(/databases/$(database)/documents/schools/$(schoolId))
-        && get(/databases/$(database)/documents/schools/$(schoolId)).data.status == 'Active';
+        && get(/databases/$(database)/documents/schools/$(schoolId)).data.get('status', '') is string
+        && get(/databases/$(database)/documents/schools/$(schoolId)).data.status.lower() == 'active';
     }
     function isParent() {
       return hasUser()
-        && userDoc().data.role == 'parent'
+        && userDoc().data.get('role', '') is string
+        && userDoc().data.role.lower() == 'parent'
         && schoolIsActive(userDoc().data.schoolId);
     }
     function mySchoolId() {
@@ -42,7 +45,8 @@ service cloud.firestore {
       return isSchoolAdmin()
         && mySchoolId() is string
         && exists(/databases/$(database)/documents/schools/$(mySchoolId()))
-        && get(/databases/$(database)/documents/schools/$(mySchoolId())).data.status == 'Active';
+        && get(/databases/$(database)/documents/schools/$(mySchoolId())).data.get('status', '') is string
+        && get(/databases/$(database)/documents/schools/$(mySchoolId())).data.status.lower() == 'active';
     }
     function belongsToMyActiveSchool(schoolId) {
       return mySchoolIsActive() && mySchoolId() == schoolId;
@@ -57,7 +61,8 @@ service cloud.firestore {
     function teacherSchoolIsActive(teacherData) {
       return teacherData.schoolId is string
         && exists(/databases/$(database)/documents/schools/$(teacherData.schoolId))
-        && get(/databases/$(database)/documents/schools/$(teacherData.schoolId)).data.status == 'Active';
+        && get(/databases/$(database)/documents/schools/$(teacherData.schoolId)).data.get('status', '') is string
+        && get(/databases/$(database)/documents/schools/$(teacherData.schoolId)).data.status.lower() == 'active';
     }
     function teacherEmailIsVerifiedMatch(teacherData) {
       return signedIn()
