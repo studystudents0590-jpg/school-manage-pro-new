@@ -206,7 +206,14 @@ service cloud.firestore {
         );
     }
     function teacherCanCreateStudent(studentData) {
-      return teacherCanPerform('Admission', 'Add', studentData.className)
+      // Use the immutable Auth UID + teacherId + schoolId link for student
+      // creation, matching the existing teacher student-read identity check.
+      // Some valid teacher accounts use a synthetic Firebase login email, so
+      // the additional email-token comparison in teacherIsLinkedAndActive()
+      // must not block an otherwise correctly linked teacher.
+      return teacherIsUidLinkedAndActive()
+        && teacherConfiguredPermission('Admission', 'Add') == true
+        && teacherClassAccess(studentData.className)
         && studentData.schoolId == teacherDoc().data.schoolId
         && studentData.status == 'Active';
     }
