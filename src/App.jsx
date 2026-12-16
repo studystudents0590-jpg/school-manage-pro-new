@@ -589,6 +589,26 @@ export default function App(){
   const targetSchool=isSuper?school:profile.schoolId;
   if(!targetSchool){setStudentError('A valid school must be selected before saving.');setSavingStudent(false);return;}
   const schoolInfo=schools.find(s=>s.id===targetSchool);
+  // Check the authoritative school record before writing. New school registrations
+  // remain Pending until App Owner approval; Firestore correctly blocks their writes.
+  if(!isSuper){
+   try{
+    const schoolSnap=await getDoc(doc(db,'schools',targetSchool));
+    if(!schoolSnap.exists()){
+     setStudentError('This school record was not found in Firestore. Contact the App Owner to verify the School Admin account link. No student data was changed.');
+     setSavingStudent(false);return;
+    }
+    const liveSchoolStatus=String(schoolSnap.data().status||'').trim().toLowerCase();
+    if(liveSchoolStatus!=='active'){
+     setStudentError(`Student saving is currently blocked because this school is "${schoolSnap.data().status||'Status not set'}". The App Owner must approve/restore this school to Active from the App Owner panel. No student data was changed. No separate Firebase setup is needed for each school.`);
+     setSavingStudent(false);return;
+    }
+   }catch(checkError){
+    console.error('School status pre-check failed:',checkError);
+    setStudentError('Could not verify this school\'s approval status. Please ask the App Owner to check the school account and its schoolId. No student data was changed.');
+    setSavingStudent(false);return;
+   }
+  }
   const {parentLoginPassword,...studentFields}=studentForm;
   const payload={...studentFields,name:studentForm.name.trim(),admissionNo:studentForm.admissionNo.trim(),penNumber:studentForm.penNumber.trim(),admissionFormStatus:markComplete?'Complete':'Incomplete',status:editingStudent?(students.find(x=>x.id===editingStudent)?.status||'Active'):'Active',admissionSnapshot:editingStudent?(students.find(x=>x.id===editingStudent)?.admissionSnapshot||(()=>{const original=students.find(x=>x.id===editingStudent)||{};return {name:original.name||'',admissionNo:original.admissionNo||'',admissionDate:original.admissionDate||'',fatherName:original.fatherName||'',motherName:original.motherName||'',className:original.className||'',section:original.section||'',academicYear:original.academicYear||original.feeConfig?.academicYear||''};})()):{name:studentForm.name.trim(),admissionNo:studentForm.admissionNo.trim(),admissionDate:studentForm.admissionDate||'',fatherName:studentForm.fatherName||'',motherName:studentForm.motherName||'',className:studentForm.className||'',section:studentForm.section||'',academicYear:studentForm.academicYear||'2026-27'},feeConfig:{academicYear:studentForm.academicYear||'2026-27',admissionType:studentForm.admissionType||'New Admission',admissionFee:Number(studentForm.admissionType==='Renewal'?studentForm.renewalFee:studentForm.admissionFee)||0,admissionFeeType:studentForm.admissionType==='Renewal'?'Renewal Fee':'Admission Fee',admissionFeeStatus:studentForm.admissionFeeStatus||'Pending',examFee:Number(studentForm.examFee)||0,examFeeStatus:studentForm.examFeeStatus||'Pending',monthlySchoolFee:Number(studentForm.monthlySchoolFee)||0,transportOpted:studentForm.transportOpted==='Yes',vanRoute:studentForm.vanRoute||'',vanStartDate:studentForm.transportOpted==='Yes'?(studentForm.vanStartDate||studentForm.admissionDate||''): '',monthlyVanFee:studentForm.transportOpted==='Yes'?Number(studentForm.monthlyVanFee)||0:0,otherFeeName:studentForm.otherFeeName||'',otherFeeAmount:Number(studentForm.otherFeeAmount)||0},schoolId:targetSchool,schoolName:schoolInfo?.name||profile.schoolName||'',schoolCode:schoolInfo?.code||'',updatedAt:serverTimestamp()};
   let savedStudentId=editingStudent;
