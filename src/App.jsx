@@ -570,7 +570,7 @@ export default function App(){
   try{for(let i=0;i<selected.count;i+=400){const batch=writeBatch(db);imported.filter(st=>st.importBatchId===selected.id).slice(i,i+400).forEach(st=>batch.delete(doc(db,'students',st.id)));await batch.commit();}alert(`${selected.count} students from the selected import batch were removed.`);}catch(err){alert(err?.message||'Could not remove selected import batch.');}
  };
  const openNewStudent=()=>{if(isTeacher&&!teacherAllowedClasses.length){setStudentError('School Admin ne aapko koi Class Access assign nahi kiya hai.');return;}if(isTeacher&&!teacherCanAction('Admission','Add')){setStudentError('School Admin ne aapko Admission Add permission nahi di hai.');return;}if(isSuper&&school==='All Schools'){setStudentError('Select one school before adding a student.');return;}setEditingStudent(null);setAdmissionFormStep(1);setAadhaarVisibility({student:false,father:false,mother:false});setStudentForm({...blankStudent,admissionNo:'SMP-'+Date.now().toString().slice(-6)});setShowStudentForm(true);};
- const openEditStudent=s=>{if(isTeacher&&!teacherCanAction('Admission','Edit',s.className)){setStudentError('Aapko is class mein Admission Edit permission nahi di gayi hai.');return;}if(isSuper&&school!==s.schoolId){setStudentError('This student does not belong to the selected school.');return;}setEditingStudent(s.id);setAdmissionFormStep(1);setAadhaarVisibility({student:false,father:false,mother:false});setStudentForm({...blankStudent,...s});setShowStudentForm(true);};
+ const openEditStudent=async s=>{if(isTeacher&&!teacherCanAction('Admission','Edit',s.className)){setStudentError('Aapko is class mein Admission Edit permission nahi di gayi hai.');return;}if(isSuper&&school!==s.schoolId){setStudentError('This student does not belong to the selected school.');return;}try{const fresh=await getDoc(doc(db,'students',s.id));if(!fresh.exists()){setStudentError('Student record not found in Firestore. Please refresh the Students list.');return;}const latest={id:fresh.id,...fresh.data()};if(latest.schoolId!==s.schoolId){setStudentError('Student school mismatch. Record was not opened.');return;}setEditingStudent(s.id);setAdmissionFormStep(1);setAadhaarVisibility({student:false,father:false,mother:false});setStudentForm({...blankStudent,...latest});setStudentError('');setShowStudentForm(true);}catch(err){console.error('Could not load latest student record for editing:',err);setStudentError('Student details could not be loaded from Firestore: '+friendly(err));}};
  const saveStudent=async (e,markComplete=true)=>{
   e.preventDefault();if(isTeacher&&!teacherCanAction('Admission',editingStudent?'Edit':'Add',studentForm.className)){setStudentError(`Aapko is class mein Admission ${editingStudent?'Edit':'Add'} permission nahi di gayi hai.`);return;}if(!studentForm.name.trim()||!studentForm.className){alert('Student name and class are required to save progress.');return;}
   if(markComplete){
@@ -592,9 +592,15 @@ export default function App(){
   const {parentLoginPassword,...studentFields}=studentForm;
   const payload={...studentFields,name:studentForm.name.trim(),admissionNo:studentForm.admissionNo.trim(),penNumber:studentForm.penNumber.trim(),admissionFormStatus:markComplete?'Complete':'Incomplete',status:editingStudent?(students.find(x=>x.id===editingStudent)?.status||'Active'):'Active',admissionSnapshot:editingStudent?(students.find(x=>x.id===editingStudent)?.admissionSnapshot||(()=>{const original=students.find(x=>x.id===editingStudent)||{};return {name:original.name||'',admissionNo:original.admissionNo||'',admissionDate:original.admissionDate||'',fatherName:original.fatherName||'',motherName:original.motherName||'',className:original.className||'',section:original.section||'',academicYear:original.academicYear||original.feeConfig?.academicYear||''};})()):{name:studentForm.name.trim(),admissionNo:studentForm.admissionNo.trim(),admissionDate:studentForm.admissionDate||'',fatherName:studentForm.fatherName||'',motherName:studentForm.motherName||'',className:studentForm.className||'',section:studentForm.section||'',academicYear:studentForm.academicYear||'2026-27'},feeConfig:{academicYear:studentForm.academicYear||'2026-27',admissionType:studentForm.admissionType||'New Admission',admissionFee:Number(studentForm.admissionType==='Renewal'?studentForm.renewalFee:studentForm.admissionFee)||0,admissionFeeType:studentForm.admissionType==='Renewal'?'Renewal Fee':'Admission Fee',admissionFeeStatus:studentForm.admissionFeeStatus||'Pending',examFee:Number(studentForm.examFee)||0,examFeeStatus:studentForm.examFeeStatus||'Pending',monthlySchoolFee:Number(studentForm.monthlySchoolFee)||0,transportOpted:studentForm.transportOpted==='Yes',vanRoute:studentForm.vanRoute||'',vanStartDate:studentForm.transportOpted==='Yes'?(studentForm.vanStartDate||studentForm.admissionDate||''): '',monthlyVanFee:studentForm.transportOpted==='Yes'?Number(studentForm.monthlyVanFee)||0:0,otherFeeName:studentForm.otherFeeName||'',otherFeeAmount:Number(studentForm.otherFeeAmount)||0},schoolId:targetSchool,schoolName:schoolInfo?.name||profile.schoolName||'',schoolCode:schoolInfo?.code||'',updatedAt:serverTimestamp()};
   let savedStudentId=editingStudent;
+  let studentRecordSaved=false;
   try{
    if(editingStudent)await updateDoc(doc(db,'students',editingStudent),payload);
    else {const createdStudent=await addDoc(collection(db,'students'),{...payload,createdAt:serverTimestamp()});savedStudentId=createdStudent.id;}
+   studentRecordSaved=true;
+   // The student record is committed independently. Close the form before
+   // attempting Parent Authentication so a login failure cannot make the
+   // School Admin repeat or accidentally overwrite the admission data.
+   setShowStudentForm(false);setEditingStudent(null);setStudentForm(blankStudent);
    if(parentLoginPassword){
     const existingStudent=editingStudent?students.find(x=>x.id===editingStudent):null;
     const phone=normalizeParentPhone(studentForm.phone||existingStudent?.parentPhone);
@@ -627,10 +633,13 @@ export default function App(){
      try{await deleteApp(secondaryApp);}catch(_){}
     }
    }
-   setShowStudentForm(false);setEditingStudent(null);setStudentForm(blankStudent);
   }catch(e){
-   if(savedStudentId){setEditingStudent(savedStudentId);}
-   setStudentError('Student record was saved, but Parent Login could not be completed: '+friendly(e));
+   console.error('Student admission save / Parent Login operation failed:',e);
+   if(studentRecordSaved){
+    setStudentError('Student details were saved successfully. Parent Login could not be created: '+friendly(e)+'. You can edit the student later without re-entering admission details.');
+   }else{
+    setStudentError('Student details could not be saved: '+friendly(e));
+   }
   }finally{setSavingStudent(false);}
  };
  const removeStudent=async s=>{setStudentError('Permanent deletion is disabled to protect admission, attendance, fee and result history. Use Transfer Out / School Leaving instead.');};
