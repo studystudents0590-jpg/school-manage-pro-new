@@ -218,18 +218,28 @@ service cloud.firestore {
         && studentData.status == 'Active';
     }
     function teacherCanEditStudent(oldData, newData) {
-      return teacherCanPerform('Admission', 'Edit', oldData.className)
+      // Keep the same UID-linked teacher identity used for Student creation.
+      // The email-token helper can reject valid teacher accounts that sign in
+      // with the app's generated/synthetic login email.
+      return teacherIsUidLinkedAndActive()
+        && teacherConfiguredPermission('Admission', 'Edit') == true
+        && teacherClassAccess(oldData.className)
         && oldData.schoolId == teacherDoc().data.schoolId
         && newData.schoolId == oldData.schoolId
         && newData.className == oldData.className
         && newData.diff(oldData).affectedKeys().hasOnly([
-          'name', 'admissionNo', 'penNumber', 'aadhaarLast4', 'admissionDate',
+          'name', 'admissionNo', 'penNumber', 'aadhaarLast4',
+          'studentAadhaar', 'fatherAadhaar', 'motherAadhaar',
+          'fatherOccupation', 'motherOccupation', 'admissionDate',
           'fatherName', 'motherName', 'section', 'dob', 'gender', 'phone',
-          'whatsapp', 'address', 'email', 'academicYear', 'admissionType',
+          'whatsapp', 'address', 'village', 'postOffice', 'district', 'state',
+          'pinCode', 'previousSchool', 'previousClass', 'birthCertificate',
+          'transferCertificate', 'email', 'academicYear', 'admissionType',
           'admissionFee', 'renewalFee', 'admissionFeeStatus', 'examFee',
           'examFeeStatus', 'monthlySchoolFee', 'transportOpted', 'vanRoute',
           'vanStartDate', 'monthlyVanFee', 'otherFeeName', 'otherFeeAmount',
-          'feeConfig', 'updatedAt'
+          'admissionFormStatus', 'admissionSnapshot', 'feeConfig',
+          'schoolName', 'schoolCode', 'updatedAt'
         ]);
     }
     // Use the same central permission resolver as the rest of the app.
