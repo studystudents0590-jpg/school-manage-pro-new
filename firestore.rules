@@ -714,6 +714,55 @@ service cloud.firestore {
       allow delete: if isSuperAdmin()
         || belongsToMyActiveSchool(resource.data.schoolId);
     }
+    // Student profile photos are stored as compressed data in Firestore so
+    // schools on the Spark/free plan do not need Cloud Storage billing.
+    // Documents are addressable only by student ID; no cross-school listing is allowed.
+    match /studentPhotos/{studentId} {
+      function linkedStudent() {
+        return exists(/databases/$(database)/documents/students/$(studentId))
+          ? get(/databases/$(database)/documents/students/$(studentId)).data
+          : {};
+      }
+      function validPhotoPayload(data) {
+        return data.schoolId is string
+          && data.studentId == studentId
+          && data.className is string
+          && data.photoDataUrl is string
+          && data.photoDataUrl.size() <= 350000;
+      }
+      function photoTeacherCanWrite(data) {
+        return teacherIsUidLinkedAndActive()
+          && (teacherConfiguredPermission('Admission', 'Add') == true
+            || teacherConfiguredPermission('Admission', 'Edit') == true)
+          && teacherClassAccess(data.className)
+          && data.schoolId == teacherDoc().data.schoolId;
+      }
+      allow get: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || (exists(/databases/$(database)/documents/students/$(studentId))
+          && teacherCanReadStudent(linkedStudent()))
+        || (exists(/databases/$(database)/documents/students/$(studentId))
+          && parentCanReadLinkedStudent(linkedStudent()));
+      allow list: if false;
+      allow create: if validPhotoPayload(request.resource.data)
+        && exists(/databases/$(database)/documents/students/$(studentId))
+        && linkedStudent().schoolId == request.resource.data.schoolId
+        && linkedStudent().className == request.resource.data.className
+        && (isSuperAdmin()
+          || belongsToMyActiveSchool(request.resource.data.schoolId)
+          || photoTeacherCanWrite(request.resource.data));
+      allow update: if validPhotoPayload(request.resource.data)
+        && request.resource.data.schoolId == resource.data.schoolId
+        && request.resource.data.studentId == resource.data.studentId
+        && exists(/databases/$(database)/documents/students/$(studentId))
+        && linkedStudent().schoolId == request.resource.data.schoolId
+        && linkedStudent().className == request.resource.data.className
+        && (isSuperAdmin()
+          || belongsToMyActiveSchool(resource.data.schoolId)
+          || photoTeacherCanWrite(request.resource.data));
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
     match /teachers/{teacherId} {
       // A teacher must be able to read their own linked teacher profile on a
       // first/direct login. Keep this check self-contained: do not call
