@@ -1,5 +1,5 @@
 
-const CACHE_NAME = 'school-manager-pro-v18-spark-teacher-read';
+const CACHE_NAME = 'school-manager-pro-v19-student-avatar-startup-fix';
 
 self.addEventListener('install', event => {
   self.skipWaiting();
