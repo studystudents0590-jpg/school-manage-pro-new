@@ -127,6 +127,54 @@ service firebase.storage {
         && className in teacher.get('classes', [])
         && className in classAccess;
     }
+
+    function teacherStudentFileAccess(schoolId, studentId, action) {
+      let userPath = /databases/(default)/documents/users/$(request.auth.uid);
+      let user = firestore.get(userPath).data;
+      let teacherPath = /databases/(default)/documents/teachers/$(user.teacherId);
+      let studentPath = /databases/(default)/documents/students/$(studentId);
+      let permissionsPath = /databases/(default)/documents/schoolPermissions/$(schoolId);
+      let permissions = firestore.exists(permissionsPath) ? firestore.get(permissionsPath).data : {};
+      let userRecord = permissions.get('users', permissions.get('individualUsers', {})).get(request.auth.uid, {});
+      let roleMap = permissions.get('roles', permissions.get('rolePermissions', {}));
+      let roleRecord = roleMap.get('teacher', roleMap.get('Teacher', {}));
+      let userAdmission = userRecord.get('permissions', {}).get('Admission', {});
+      let roleAdmission = roleRecord.get('Admission', {});
+      let allowed = userAdmission.get(action, roleAdmission.get(action, false)) == true;
+      let teacher = firestore.get(teacherPath).data;
+      let student = firestore.get(studentPath).data;
+      let classAccess = userRecord.get('classAccess', teacher.get('classes', []));
+      return signedIn()
+        && user.role == 'teacher'
+        && user.schoolId == schoolId
+        && user.teacherId is string
+        && firestore.exists(teacherPath)
+        && teacher.teacherAuthUid == request.auth.uid
+        && teacher.status == 'Active'
+        && teacher.schoolId == schoolId
+        && schoolIsActive(schoolId)
+        && firestore.exists(studentPath)
+        && student.schoolId == schoolId
+        && student.className in teacher.get('classes', [])
+        && student.className in classAccess
+        && allowed;
+    }
+    function validStudentPhoto() {
+      return request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+    function validAadhaarDocument() {
+      return request.resource.size <= 8 * 1024 * 1024
+        && request.resource.contentType.matches('(image/(jpeg|png|webp)|application/pdf)');
+    }
+
+    function isSuperAdmin() {
+      return signedIn()
+        && userDoc().data.role == 'superadmin';
+    }
+    function authorizedSchoolAdmin(schoolId) {
+      return activeSchoolAdmin(schoolId) || isSuperAdmin();
+    }
     function activeSchoolAdmin(schoolId) {
       return signedIn()
         && userDoc().data.role == 'schooladmin'
@@ -170,6 +218,25 @@ service firebase.storage {
     }
     match /homework/{schoolId}/submissions/{legacyFolder}/{legacyFileName} {
       allow read, write: if activeSchoolAdmin(schoolId);
+    }
+
+
+    // Student records: school-scoped photo. Aadhaar documents are School-Admin only.
+    match /student-records/{schoolId}/{studentId}/photo/{fileName} {
+      allow read: if authorizedSchoolAdmin(schoolId)
+        || teacherStudentFileAccess(schoolId, studentId, 'View');
+      allow create, update: if validStudentPhoto()
+        && (authorizedSchoolAdmin(schoolId)
+          || teacherStudentFileAccess(schoolId, studentId, 'Edit')
+          || teacherStudentFileAccess(schoolId, studentId, 'Add'));
+      allow delete: if authorizedSchoolAdmin(schoolId);
+    }
+    match /student-records/{schoolId}/{studentId}/{aadhaarSide}/{fileName} {
+      allow read, delete: if aadhaarSide in ['aadhaar-front', 'aadhaar-back']
+        && authorizedSchoolAdmin(schoolId);
+      allow create, update: if aadhaarSide in ['aadhaar-front', 'aadhaar-back']
+        && authorizedSchoolAdmin(schoolId)
+        && validAadhaarDocument();
     }
 
     match /{allPaths=**} {
