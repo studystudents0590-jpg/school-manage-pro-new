@@ -609,7 +609,12 @@ export default function App(){
     setSavingStudent(false);return;
    }
   }
-  const {parentLoginPassword,...studentFields}=studentForm;
+  const parentLoginPassword=studentForm.parentLoginPassword;
+  const studentFields={...studentForm};
+  // Firestore document ID is already held separately in editingStudent.
+  // Never copy the UI-only `id` property into the student document payload.
+  delete studentFields.parentLoginPassword;
+  delete studentFields.id;
   const payload={...studentFields,name:studentForm.name.trim(),admissionNo:studentForm.admissionNo.trim(),penNumber:studentForm.penNumber.trim(),admissionFormStatus:markComplete?'Complete':'Incomplete',status:editingStudent?(students.find(x=>x.id===editingStudent)?.status||'Active'):'Active',admissionSnapshot:editingStudent?(students.find(x=>x.id===editingStudent)?.admissionSnapshot||(()=>{const original=students.find(x=>x.id===editingStudent)||{};return {name:original.name||'',admissionNo:original.admissionNo||'',admissionDate:original.admissionDate||'',fatherName:original.fatherName||'',motherName:original.motherName||'',className:original.className||'',section:original.section||'',academicYear:original.academicYear||original.feeConfig?.academicYear||''};})()):{name:studentForm.name.trim(),admissionNo:studentForm.admissionNo.trim(),admissionDate:studentForm.admissionDate||'',fatherName:studentForm.fatherName||'',motherName:studentForm.motherName||'',className:studentForm.className||'',section:studentForm.section||'',academicYear:studentForm.academicYear||'2026-27'},feeConfig:{academicYear:studentForm.academicYear||'2026-27',admissionType:studentForm.admissionType||'New Admission',admissionFee:Number(studentForm.admissionType==='Renewal'?studentForm.renewalFee:studentForm.admissionFee)||0,admissionFeeType:studentForm.admissionType==='Renewal'?'Renewal Fee':'Admission Fee',admissionFeeStatus:studentForm.admissionFeeStatus||'Pending',examFee:Number(studentForm.examFee)||0,examFeeStatus:studentForm.examFeeStatus||'Pending',monthlySchoolFee:Number(studentForm.monthlySchoolFee)||0,transportOpted:studentForm.transportOpted==='Yes',vanRoute:studentForm.vanRoute||'',vanStartDate:studentForm.transportOpted==='Yes'?(studentForm.vanStartDate||studentForm.admissionDate||''): '',monthlyVanFee:studentForm.transportOpted==='Yes'?Number(studentForm.monthlyVanFee)||0:0,otherFeeName:studentForm.otherFeeName||'',otherFeeAmount:Number(studentForm.otherFeeAmount)||0},schoolId:targetSchool,schoolName:schoolInfo?.name||profile.schoolName||'',schoolCode:schoolInfo?.code||'',updatedAt:serverTimestamp()};
   let savedStudentId=editingStudent;
   let studentRecordSaved=false;
