@@ -65,6 +65,25 @@ const teacherAuthEmail=value=>`teacher${normalizeParentPhone(value)}@teachers.sc
 const isValidIndianMobile=value=>/^(91)?[6-9]\d{9}$/.test(normalizeParentPhone(value));
 const friendly=e=>e?.code==='auth/email-already-in-use'?'This email is already registered.':e?.code==='auth/weak-password'?'Password must contain at least 6 characters.':e?.code==='permission-denied'?'Permission denied. Please publish the supplied Firestore Rules.':e?.message||'Something went wrong.';
 
+// Student list photo: resolve the saved Firebase Storage path and fall back
+// safely to the student's initial when no photo is available.
+function StudentListAvatar({ photoPath, name }) {
+ const [photoUrl, setPhotoUrl] = useState('');
+ useEffect(() => {
+  let active = true;
+  setPhotoUrl('');
+  if (!photoPath || !storage) return () => { active = false; };
+  getDownloadURL(storageRef(storage, photoPath))
+   .then(url => { if (active) setPhotoUrl(url); })
+   .catch(() => { if (active) setPhotoUrl(''); });
+  return () => { active = false; };
+ }, [photoPath]);
+ const initial = String(name || 'S').trim().charAt(0).toUpperCase() || 'S';
+ return photoUrl
+  ? <img src={photoUrl} alt={name ? `${name} photo` : 'Student photo'} style={{width:38,height:38,borderRadius:'50%',objectFit:'cover',flexShrink:0,border:'1px solid #cbd5e1'}} onError={() => setPhotoUrl('')} />
+  : <div aria-label="No student photo" style={{width:38,height:38,borderRadius:'50%',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0,background:'#dbeafe',color:'#1d4ed8',fontWeight:800,fontSize:15,border:'1px solid #bfdbfe'}}>{initial}</div>;
+}
+
 export default function App(){
  const [user,setUser]=useState(null),[profile,setProfile]=useState(null),[checking,setChecking]=useState(true);
  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[authError,setAuthError]=useState(''),[loginLoading,setLoginLoading]=useState(false),[showRegister,setShowRegister]=useState(false),[forgotMode,setForgotMode]=useState(false),[showTeacherRegister,setShowTeacherRegister]=useState(false);
