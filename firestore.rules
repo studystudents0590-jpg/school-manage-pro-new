@@ -217,6 +217,16 @@ service cloud.firestore {
         && studentData.schoolId == teacherDoc().data.schoolId
         && studentData.status == 'Active';
     }
+    function teacherCanUpdateStudentPhoto(oldData, newData) {
+      return teacherIsUidLinkedAndActive()
+        && (teacherConfiguredPermission('Admission', 'Add') == true
+          || teacherConfiguredPermission('Admission', 'Edit') == true)
+        && teacherClassAccess(oldData.className)
+        && oldData.schoolId == teacherDoc().data.schoolId
+        && newData.schoolId == oldData.schoolId
+        && newData.className == oldData.className
+        && newData.diff(oldData).affectedKeys().hasOnly(['studentPhotoPath', 'updatedAt']);
+    }
     function teacherCanEditStudent(oldData, newData) {
       // Keep the same UID-linked teacher identity used for Student creation.
       // The email-token helper can reject valid teacher accounts that sign in
@@ -238,7 +248,7 @@ service cloud.firestore {
           'admissionFee', 'renewalFee', 'admissionFeeStatus', 'examFee',
           'examFeeStatus', 'monthlySchoolFee', 'transportOpted', 'vanRoute',
           'vanStartDate', 'monthlyVanFee', 'otherFeeName', 'otherFeeAmount',
-          'admissionFormStatus', 'admissionSnapshot', 'feeConfig',
+          'admissionFormStatus', 'admissionSnapshot', 'feeConfig', 'studentPhotoPath',
           'schoolName', 'schoolCode', 'updatedAt'
         ]);
     }
@@ -699,7 +709,8 @@ service cloud.firestore {
       allow update: if isSuperAdmin()
         || (belongsToMyActiveSchool(resource.data.schoolId)
           && request.resource.data.schoolId == mySchoolId())
-        || teacherCanEditStudent(resource.data, request.resource.data);
+        || teacherCanEditStudent(resource.data, request.resource.data)
+        || teacherCanUpdateStudentPhoto(resource.data, request.resource.data);
       allow delete: if isSuperAdmin()
         || belongsToMyActiveSchool(resource.data.schoolId);
     }
