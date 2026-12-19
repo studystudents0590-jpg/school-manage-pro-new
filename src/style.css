@@ -220,12 +220,23 @@
  .school-stat{padding:12px;gap:8px}
  .school-stat b{font-size:22px}
  .school-stat span{font-size:12px}
- .school-management-card{grid-template-columns:64px minmax(0,1fr);gap:10px;padding:12px}
- .school-management-icon{width:60px;height:60px;font-size:32px}
- .school-management-info h3{font-size:16px}
- .school-management-code{font-size:11px}
- .school-management-meta{grid-column:1/-1;display:grid;gap:5px;font-size:12px}
- .school-management-status{grid-column:2;grid-row:1;justify-self:end;align-self:start;padding:5px 8px;font-size:11px;max-width:145px;text-align:center}
- .school-management-actions{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
- .school-management-actions button{min-width:0;width:100%;padding:9px 7px!important;font-size:12px}
+ .school-management-card{grid-template-columns:64px minmax(0,1fr) auto;gap:10px;padding:12px;align-items:start}
+ .school-management-icon{width:60px;height:60px;font-size:32px;grid-column:1;grid-row:1}
+ .school-management-info{grid-column:2;grid-row:1;min-width:0}
+ .school-management-info h3{font-size:16px;line-height:1.25;overflow-wrap:normal;word-break:normal}
+ .school-management-code{font-size:11px;white-space:nowrap}
+ .school-management-meta{display:flex;flex-wrap:wrap;gap:5px 12px;margin-top:8px;font-size:12px;line-height:1.35}
+ .school-management-status{grid-column:3;grid-row:1;justify-self:end;align-self:start;padding:6px 9px;font-size:11px;max-width:132px;text-align:center;white-space:normal}
+ .school-management-actions{grid-column:1/-1;grid-row:2;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-top:4px}
+ .school-management-actions button{min-width:0;width:100%;min-height:36px;padding:7px 4px!important;font-size:11px;line-height:1.2;white-space:normal}
+}
+
+@media(max-width:390px){
+ .school-management-card{grid-template-columns:54px minmax(0,1fr) auto;gap:7px;padding:10px}
+ .school-management-icon{width:52px;height:52px;font-size:28px}
+ .school-management-info h3{font-size:15px}
+ .school-management-status{max-width:108px;padding:5px 7px;font-size:10px}
+ .school-management-meta{font-size:11px;gap:4px 8px}
+ .school-management-actions{gap:5px}
+ .school-management-actions button{font-size:10px;padding:6px 2px!important}
 }
