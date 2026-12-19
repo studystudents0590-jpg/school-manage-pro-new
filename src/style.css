@@ -106,3 +106,81 @@
   .top>div:last-child select{flex:1 1 145px; width:auto; max-width:none; min-width:0;}
   .top>div:last-child button{flex:0 0 auto; white-space:nowrap; padding:9px 11px; font-size:13px;}
 }
+
+
+/* Mobile Students list: convert the wide data table into readable stacked cards.
+   Desktop keeps the original table layout; mobile no longer needs horizontal scrolling. */
+@media (max-width: 620px) {
+  .student-table-wrap { overflow: visible; width: 100%; }
+  .student-responsive-table,
+  .student-responsive-table tbody { display: block; width: 100%; min-width: 0; }
+  .student-responsive-table thead { display: none; }
+  .student-responsive-table tbody tr {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    margin: 0 0 12px;
+    padding: 10px 12px;
+    border: 1px solid #e1e8f1;
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: 0 2px 8px rgba(24, 48, 78, .05);
+  }
+  .student-responsive-table tbody td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+    padding: 8px 0;
+    border-bottom: 1px solid #edf1f6;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .student-responsive-table tbody td:last-child { border-bottom: 0; }
+  .student-responsive-table tbody td::before {
+    content: attr(data-label);
+    flex: 0 0 105px;
+    max-width: 105px;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .student-responsive-table tbody td[data-label="Student"] {
+    align-items: center;
+    justify-content: flex-start;
+    font-size: 14px;
+  }
+  .student-responsive-table tbody td[data-label="Student"]::before { content: none; }
+  .student-responsive-table tbody td[data-label="Actions"] {
+    display: block;
+    padding-top: 10px;
+  }
+  .student-responsive-table tbody td[data-label="Actions"]::before {
+    display: block;
+    max-width: none;
+    margin-bottom: 8px;
+  }
+  .student-responsive-table tbody td[data-label="Actions"] > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .student-responsive-table tbody td[data-label="Actions"] button {
+    min-height: 34px;
+    padding: 7px 9px;
+    font-size: 11px;
+  }
+}
+
+
+/* Student actions now sit directly below the name; View is first. */
+.student-inline-actions{display:flex;align-items:center;justify-content:flex-start;gap:6px;flex-wrap:wrap;width:100%;margin-top:8px}
+.student-inline-actions button{min-height:32px;padding:6px 9px!important;font-size:11px!important;white-space:nowrap}
+.student-responsive-table td[data-label="Student"]{display:block}
+.student-responsive-table td[data-label="Student"] .student-inline-actions{display:flex;flex-direction:row;flex-wrap:wrap}
+@media(max-width:620px){
+  .student-responsive-table td[data-label="Student"]{display:block!important}
+  .student-responsive-table td[data-label="Student"] .student-inline-actions{display:flex!important;flex-direction:row!important;flex-wrap:wrap!important;gap:6px!important}
+}
