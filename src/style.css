@@ -184,3 +184,48 @@
   .student-responsive-table td[data-label="Student"]{display:block!important}
   .student-responsive-table td[data-label="Student"] .student-inline-actions{display:flex!important;flex-direction:row!important;flex-wrap:wrap!important;gap:6px!important}
 }
+
+
+/* Schools Management: focused responsive card layout */
+.schools-management-page{min-width:0}
+.schools-management-head{align-items:center;gap:14px}
+.schools-management-tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,220px);gap:12px;margin:18px 0}
+.schools-management-tools input,.schools-management-tools select{width:100%;min-width:0}
+.schools-management-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:14px 0 20px}
+.school-stat{display:flex;align-items:center;gap:12px;padding:16px;border-radius:16px;font-weight:600}
+.school-stat b{font-size:25px}
+.school-stat span{font-size:14px}
+.school-stat.total{background:#e5f2ff;color:#0754a5}
+.school-stat.active{background:#e1f8ed;color:#087b46}
+.school-stat.hold{background:#fff4dc;color:#a65c00}
+.school-stat.archived{background:#ffe8f0;color:#b4234c}
+.schools-management-cards{display:grid;gap:14px}
+.school-management-card{display:grid;grid-template-columns:92px minmax(0,1fr) auto;align-items:center;gap:14px;padding:18px;border:1px solid #dbe3ee;border-radius:16px;background:#fff;box-shadow:0 2px 5px rgba(15,23,42,.07);min-width:0}
+.school-management-icon{width:82px;height:82px;border-radius:14px;background:#eaf4ff;display:grid;place-items:center;font-size:42px}
+.school-management-info{min-width:0}
+.school-management-info h3{font-size:20px;margin:0 0 5px;color:#10264a;overflow-wrap:anywhere}
+.school-management-code{display:inline-block;padding:4px 10px;border-radius:10px;background:#e8f1fb;color:#24496d;font-size:13px}
+.school-management-meta{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:10px;color:#263b59;font-size:14px}
+.school-management-status{justify-self:end;align-self:start;padding:8px 13px;border-radius:22px;background:#e0f7eb;color:#087b46;font-weight:700;font-size:13px}
+.school-management-status.pending{background:#fff4dc;color:#9a5b00}
+.school-management-status.on-hold{background:#fff4dc;color:#9a5b00}
+.school-management-status.archived{background:#ffe8f0;color:#b4234c}
+.school-management-actions{grid-column:1/-1;display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.school-management-actions button{min-width:116px}
+@media(max-width:700px){
+ .schools-management-head{align-items:flex-start;flex-direction:column}
+ .schools-management-head>button{width:100%}
+ .schools-management-tools{grid-template-columns:1fr}
+ .schools-management-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+ .school-stat{padding:12px;gap:8px}
+ .school-stat b{font-size:22px}
+ .school-stat span{font-size:12px}
+ .school-management-card{grid-template-columns:64px minmax(0,1fr);gap:10px;padding:12px}
+ .school-management-icon{width:60px;height:60px;font-size:32px}
+ .school-management-info h3{font-size:16px}
+ .school-management-code{font-size:11px}
+ .school-management-meta{grid-column:1/-1;display:grid;gap:5px;font-size:12px}
+ .school-management-status{grid-column:2;grid-row:1;justify-self:end;align-self:start;padding:5px 8px;font-size:11px;max-width:145px;text-align:center}
+ .school-management-actions{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .school-management-actions button{min-width:0;width:100%;padding:9px 7px!important;font-size:12px}
+}
