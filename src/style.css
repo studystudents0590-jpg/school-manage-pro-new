@@ -240,3 +240,20 @@
  .school-management-actions{gap:5px}
  .school-management-actions button{font-size:10px;padding:6px 2px!important}
 }
+
+/* Dashboard: responsive School-wise Student Overview cards; desktop table remains unchanged */
+.dash-school-cards{display:none}
+@media(max-width:620px){
+ .dash-school-overview{min-width:0;padding:14px!important}
+ .dash-school-table{display:none}
+ .dash-school-cards{display:grid;grid-template-columns:1fr;gap:12px;margin-top:14px}
+ .dash-school-card{min-width:0;background:#fff;border:1px solid #dfe7f1;border-radius:15px;padding:14px;box-shadow:0 3px 12px #1c385b10}
+ .dash-school-card-top{display:grid;grid-template-columns:58px minmax(0,1fr);column-gap:11px;align-items:center}
+ .dash-school-card-icon{width:58px;height:58px;border-radius:13px;background:#e9f3ff;display:grid;place-items:center;font-size:30px;grid-row:span 2}
+ .dash-school-card-name{min-width:0}
+ .dash-school-card-name h3{margin:0 0 6px;color:#172b46;font-size:16px;line-height:1.25;overflow-wrap:anywhere}
+ .dash-school-id{display:inline-block;background:#e7f1fc;color:#24476c;border-radius:8px;padding:4px 8px;font-size:11px;overflow-wrap:anywhere}
+ .dash-school-status{grid-column:2;justify-self:start;margin-top:7px;background:#def8eb;color:#07834b;border-radius:18px;padding:5px 10px;font-size:11px;font-weight:700}
+ .dash-school-card-meta{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;color:#42536b;font-size:13px}
+ .dash-school-open{width:100%;border:0;border-radius:9px;padding:11px 14px;background:#eaf2ff;color:#174d89;font-weight:700;font-size:13px}
+}
