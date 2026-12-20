@@ -38,19 +38,26 @@ export default function IDCardsModule({schoolId,schoolName,profile,students=[],s
  useEffect(()=>{setSelected(eligible.map(s=>s.id));},[classFilter,year,allStudentRecords]);
  const current=eligible.find(s=>s.id===previewId)||eligible[0]||{};
  const searchedStudents=eligible.filter(s=>String(s.name||'').toLowerCase().includes(studentSearch.toLowerCase())||String(s.admissionNo||'').toLowerCase().includes(studentSearch.toLowerCase()));
- const cardVisual=(student,side='front')=>{
-  const photo=studentPhoto(student),vertical=settings.orientation==='vertical';
-  const card={width:vertical?210:340,height:vertical?330:210,border:`3px solid ${settings.theme}`,borderRadius:14,background:settings.cardBackground?`center/cover url(${settings.cardBackground})`:'#fff',overflow:'hidden',color:settings.textColor,boxShadow:'0 3px 12px #00000018',flex:'0 0 auto',position:'relative'};
-  const award=awardFor(student),schoolTitle=branding.schoolName||branding.name||schoolName||'SCHOOL NAME';
+  const schoolTitle=branding.schoolName||branding.name||schoolName||'SCHOOL NAME';
   const schoolAddress=[branding.address,branding.city,branding.district,branding.state,branding.pinCode].filter(Boolean).join(', ')||branding.schoolAddress||'';
   const medium=branding.medium||branding.schoolType||branding.schoolMedium||branding.tagline||'ENGLISH MEDIUM';
   const contact=branding.contact||branding.phone||branding.mobile||branding.contactNumber||'';
   const email=branding.email||'',website=branding.website||'';
-  const pos=(key,def)=>{const v=settings[key+'Position'];return v&&Number.isFinite(Number(v.x))&&Number.isFinite(Number(v.y))?v:def;};
-  const headerHeight=vertical?Math.max(72,Math.min(100,Number(settings.headerHeight||82))):Math.max(58,Math.min(82,Number(settings.headerHeight||68)));
-  const logo=schoolLogo;
-  const fieldValue=k=>k==='className'?[student.className,student.section].filter(Boolean).join(' / '):k==='dob'?(student.dob||student.dateOfBirth||student.date_of_birth||''):k==='phone'?(student.phone||student.contactNumber||student.mobile||''):student[k];
-  const fields=(settings.frontFields||defaults.frontFields).filter(k=>({admissionNo:settings.showAdmission,className:settings.showClass,section:settings.showSection,fatherName:settings.showFather,motherName:settings.showMother,dob:settings.showDob,phone:settings.showPhone,address:settings.showAddress,bloodGroup:settings.showBlood}[k]!==false));
+  const fieldValue=(student,k)=>k==='className'?[student.className,student.section].filter(Boolean).join(' / '):k==='dob'?(student.dob||student.dateOfBirth||student.date_of_birth||''):k==='phone'?(student.phone||student.contactNumber||student.mobile||''):student[k];
+  const visibleFields=(student)=>(settings.frontFields||defaults.frontFields).filter(k=>({admissionNo:settings.showAdmission,className:settings.showClass,section:settings.showSection,fatherName:settings.showFather,motherName:settings.showMother,dob:settings.showDob,phone:settings.showPhone,address:settings.showAddress,bloodGroup:settings.showBlood}[k]!==false)&&fieldValue(student,k));
+  const cardVisual=(student,side='front')=>{
+   const photo=studentPhoto(student),vertical=settings.orientation==='vertical',award=awardFor(student);
+   const cw=vertical?210:330,ch=vertical?330:210;
+   const headerH=vertical?76:62;
+   const card={width:cw,height:ch,border:`3px solid ${settings.theme}`,borderRadius:14,background:settings.cardBackground?`center/cover url(${settings.cardBackground})`:'#fff',overflow:'hidden',color:settings.textColor,boxShadow:'0 3px 12px #00000018',flex:'0 0 auto',position:'relative',boxSizing:'border-box',fontFamily:'Arial,sans-serif'};
+   const logo=schoolLogo;
+   const fieldValue=k=>k==='className'?[student.className,student.section].filter(Boolean).join(' / '):k==='dob'?(student.dob||student.dateOfBirth||student.date_of_birth||''):k==='phone'?(student.phone||student.contactNumber||student.mobile||''):student[k];
+   const fields=(settings.frontFields||defaults.frontFields).filter(k=>({admissionNo:settings.showAdmission,className:settings.showClass,section:settings.showSection,fatherName:settings.showFather,motherName:settings.showMother,dob:settings.showDob,phone:settings.showPhone,address:settings.showAddress,bloodGroup:settings.showBlood}[k]!==false));
+   const header=<><div style={{position:'absolute',top:0,left:0,right:0,height:headerH,background:settings.theme,color:'#fff',boxSizing:'border-box',padding:vertical?'10px 8px 5px 58px':'8px 10px 5px 60px',textAlign:'center',borderBottom:`5px solid ${settings.accent||'#facc15'}`}}>
+    <div style={{fontWeight:900,fontSize:vertical?14:16,lineHeight:1.15}}>{settings.showSchoolName!==false?schoolTitle:' '}</div>
+    {settings.showMedium!==false&&<div style={{display:'inline-block',background:'#ffdf19',color:'#14351f',borderRadius:12,padding:'2px 10px',fontWeight:900,fontSize:8,marginTop:3}}>{medium}</div>}
+    {settings.showSchoolAddress!==false&&schoolAddress&&<div style={{fontSize:7.5,lineHeight:1.15,marginTop:3,fontWeight:500}}>{schoolAddress}</div>}
+   </div>{schoolLogo&&<img src={schoolLogo} alt="School logo" style={{position:'absolute',left:9,top:9,width:43,height:43,objectFit:'contain',background:'#fff',borderRadius:9,padding:3,boxSizing:'border-box'}}/>}</>;
   if(settings.templateId==='02'){
    const lanyardCard={...card,border:'5px solid #e5e7eb',borderRadius:18,boxShadow:'0 5px 16px #0002',overflow:'visible',marginTop:side==='front'?20:20};
    return <div style={{position:'relative',width:vertical?210:340,height:vertical?330:210,flex:'0 0 auto',paddingTop:18,boxSizing:'border-box'}}>
@@ -78,29 +85,43 @@ export default function IDCardsModule({schoolId,schoolName,profile,students=[],s
     </div>
    </div>;
   }
-  return <div style={card}>
-   <div style={{position:'absolute',inset:'0 0 auto',height:headerHeight,background:settings.theme,color:'#fff',padding:'9px 8px 6px 54px',textAlign:settings.headerAlign||'center',fontWeight:800,boxSizing:'border-box',borderBottom:`4px solid ${settings.accent||'#facc15'}`}}>
-    {settings.showSchoolName!==false&&<div style={{fontSize:vertical?13:15,lineHeight:1.2}}>{schoolTitle}</div>}
-    {settings.showMedium!==false&&<div style={{fontSize:9,fontWeight:700,marginTop:3}}>{medium}</div>}
-    {settings.showSchoolAddress!==false&&schoolAddress&&<div style={{fontSize:8,fontWeight:500,marginTop:2,lineHeight:1.15}}>{schoolAddress}</div>}
-   </div>
-   {logo&&<img src={logo} alt="School logo" style={{position:'absolute',left:'3%',top:8,width:Math.min(Number(settings.logoWidth||42),48),height:Math.min(Number(settings.logoWidth||42),48),objectFit:'contain',background:'#fff',borderRadius:6,padding:2,boxSizing:'border-box'}}/>}
-   {side==='front'?<><div style={{position:'absolute',left:0,right:0,top:headerHeight,height:5,background:settings.accent||'#facc15'}}/>
-    {settings.showSchoolPhoto&&schoolBuildingPhoto&&<img src={schoolBuildingPhoto} alt="School campus" style={{position:'absolute',left:'72%',top:'31%',width:42,height:42,objectFit:'cover',borderRadius:5}}/>}
-    {photo?<img src={photo} alt="Student" style={{position:'absolute',left:`${pos('photo',{x:7,y:35}).x}%`,top:`${pos('photo',{x:7,y:35}).y}%`,width:Number(settings.photoWidth||58),height:Number(settings.photoHeight||70),objectFit:'cover',borderRadius:7,border:`2px solid ${settings.theme}`}}/>:<div style={{position:'absolute',left:`${pos('photo',{x:7,y:35}).x}%`,top:`${pos('photo',{x:7,y:35}).y}%`,width:Number(settings.photoWidth||58),height:Number(settings.photoHeight||70),border:`1px dashed ${settings.theme}`,display:'grid',placeItems:'center',fontSize:9,textAlign:'center',color:'#64748b',background:'#f1f5f9',boxSizing:'border-box'}}>Student Photo</div>}
-    <b style={{position:'absolute',left:`${pos('name',{x:38,y:35}).x}%`,top:`${pos('name',{x:38,y:35}).y}%`,fontSize:13,maxWidth:'58%',lineHeight:1.15}}>{student.name||'Student Name'}</b>
-    <div style={{position:'absolute',left:`${pos('details',{x:38,y:46}).x}%`,top:`${pos('details',{x:38,y:46}).y}%`,fontSize:9.5,maxWidth:'58%',lineHeight:1.45,overflowWrap:'anywhere'}}>{fields.map(k=>{const v=fieldValue(k);return v?<div key={k}><b>{fieldLabels[k]||k}:</b> {v}</div>:null})}</div>
-    {settings.showBarcode&&<div style={{position:'absolute',left:'7%',bottom:43,fontFamily:'monospace',fontSize:11,letterSpacing:1}}>▥ ▥ ▥ ▥ ▥ ▥</div>}
-    {branding.managerSignatureData&&<img src={branding.managerSignatureData} alt="Manager signature" style={{position:'absolute',left:'7%',bottom:7,width:40,height:22,objectFit:'contain'}}/>}
-    {branding.stampData&&<img src={branding.stampData} alt="School stamp" style={{position:'absolute',left:'43%',bottom:5,width:34,height:34,objectFit:'contain'}}/>}
-    {branding.principalSignatureData&&<img src={branding.principalSignatureData} alt="Principal signature" style={{position:'absolute',right:'7%',bottom:7,width:40,height:22,objectFit:'contain'}}/>}
-    <div style={{position:'absolute',bottom:0,left:0,right:0,height:4,background:settings.theme}}/>
-   </>:<div style={{position:'absolute',top:headerHeight+12,left:14,right:14,bottom:12,fontSize:11,lineHeight:1.4,overflow:'hidden'}}>
-    {award?<><div style={{textAlign:'center',fontWeight:900,color:'#a16207',fontSize:16,margin:'4px 0'}}>🏆 ACHIEVEMENT CARD</div><div style={{textAlign:'center',fontWeight:900,color:settings.theme,fontSize:15}}>GOOD STUDENT</div><div style={{textAlign:'center',margin:'10px 0',fontWeight:700}}>⭐ Keep Learning<br/>⭐ Keep Growing<br/>⭐ Do Your Best</div><div style={{fontSize:10}}>{(Array.isArray(student.awards)?student.awards:Array.isArray(student.achievements)?student.achievements:[]).map(a=>typeof a==='string'?a:(a.title||a.name||a.reason||'Award')).join(' · ')}</div></>:<><h4 style={{textAlign:'center',color:settings.theme,margin:'0 0 12px'}}>SCHOOL INFORMATION</h4><p style={{margin:'0 0 10px'}}>{settings.backText||'If found, please return this card to the school office.'}</p>{schoolAddress&&<p style={{margin:'0 0 8px'}}>{schoolAddress}</p>}{contact&&<p style={{margin:'0 0 5px'}}>Contact: {contact}</p>}{email&&<p style={{margin:'0 0 5px'}}>Email: {email}</p>}{website&&<p style={{margin:'0 0 5px'}}>Website: {website}</p>}<b style={{color:settings.theme}}>IMPORTANT INSTRUCTIONS</b><ul style={{paddingLeft:16,marginTop:5}}><li>Carry this card while in school.</li><li>Show this card on demand.</li><li>Do not misuse this card.</li><li>If found, return it to the school office.</li></ul></>}
-    <div style={{position:'absolute',bottom:0,left:0,right:0,display:'flex',alignItems:'center',justifyContent:'space-between'}}>{branding.principalSignatureData&&<img src={branding.principalSignatureData} alt="Principal signature" style={{width:42,height:22,objectFit:'contain'}}/>}{branding.stampData&&<img src={branding.stampData} alt="School stamp" style={{width:32,height:32,objectFit:'contain'}}/>}</div>
-   </div>}
-  </div>;
- }
+   return <div style={card}>
+    {header}
+    {side==='front'?<>
+     <div style={{position:'absolute',top:headerH,left:0,right:0,height:vertical?18:15,background:'#facc15',clipPath:'polygon(0 0,100% 0,100% 45%,50% 100%,0 45%)'}}/>
+     <div style={{position:'absolute',top:vertical?headerH+8:headerH+5,left:'18%',right:'18%',height:vertical?22:19,background:'#e11d2e',borderRadius:14,color:'#fff',display:'grid',placeItems:'center',fontSize:vertical?10:11,fontWeight:900,letterSpacing:.2}}>STUDENT ID CARD</div>
+     {settings.showSchoolPhoto&&schoolBuildingPhoto&&<img src={schoolBuildingPhoto} alt="School campus" style={{position:'absolute',right:8,top:headerH+24,width:vertical?34:42,height:vertical?34:42,objectFit:'cover',borderRadius:5}}/>}
+     {photo?<img src={photo} alt="Student" style={{position:'absolute',left:vertical?13:18,top:vertical?headerH+53:headerH+38,width:vertical?61:66,height:vertical?78:83,objectFit:'cover',borderRadius:8,border:`2px solid ${settings.theme}`,background:'#fff'}}/>:<div style={{position:'absolute',left:vertical?13:18,top:vertical?headerH+53:headerH+38,width:vertical?61:66,height:vertical?78:83,border:`2px dashed ${settings.theme}`,borderRadius:8,display:'grid',placeItems:'center',fontSize:8,textAlign:'center',background:'#f8fafc'}}>Student Photo</div>}
+     <div style={{position:'absolute',left:vertical?84:96,right:10,top:vertical?headerH+51:headerH+38,fontSize:vertical?10:11,lineHeight:1.45,overflowWrap:'anywhere'}}>
+      <b style={{display:'block',fontSize:vertical?12:13,marginBottom:4,color:'#142f24'}}>{student.name||'Student Name'}</b>
+      {fields.map(k=><div key={k}><b>{fieldLabels[k]||k}:</b> {fieldValue(student,k)}</div>)}
+     </div>
+     <div style={{position:'absolute',left:vertical?14:18,right:vertical?14:18,bottom:vertical?77:52,height:vertical?25:22,display:'flex',alignItems:'center',justifyContent:'space-between',gap:8}}>
+      {settings.showBarcode!==false&&<div aria-label="Student barcode" style={{height:vertical?22:20,flex:1,maxWidth:'68%',background:'repeating-linear-gradient(90deg,#111 0 1px,#fff 1px 2px,#111 2px 4px,#fff 4px 5px,#111 5px 6px,#fff 6px 8px)',border:'1px solid #ddd'}}/>}
+      {settings.showQr&&<div style={{width:vertical?30:26,height:vertical?30:26,border:'2px solid #111',background:'repeating-conic-gradient(#111 0% 25%,#fff 0% 50%) 0 / 7px 7px',position:'relative'}}><div style={{position:'absolute',inset:3,border:'3px solid #111',background:'#fff'}}/></div>}
+     </div>
+     <div style={{position:'absolute',left:10,right:10,bottom:vertical?31:20,height:vertical?37:25,display:'flex',alignItems:'center',justifyContent:'space-between'}}>
+      <div style={{width:'28%',textAlign:'center',fontSize:7,fontWeight:700}}>{branding.managerSignatureData&&<img src={branding.managerSignatureData} alt="Manager signature" style={{display:'block',width:'100%',height:22,objectFit:'contain'}}/>}<span>Manager</span></div>
+      <div style={{width:'34%',height:vertical?37:28,display:'grid',placeItems:'center'}}>{branding.stampData&&<img src={branding.stampData} alt="School stamp" style={{width:vertical?35:27,height:vertical?35:27,objectFit:'contain'}}/>}</div>
+      <div style={{width:'28%',textAlign:'center',fontSize:7,fontWeight:700}}>{branding.principalSignatureData&&<img src={branding.principalSignatureData} alt="Principal signature" style={{display:'block',width:'100%',height:22,objectFit:'contain'}}/>}<span>Principal</span></div>
+     </div>
+     <div style={{position:'absolute',bottom:0,left:0,right:0,height:vertical?19:15,background:settings.theme,color:'#fff',display:'grid',placeItems:'center',fontSize:9,fontWeight:800}}>Session : {settings.academicYear||'2026-27'}</div>
+    </>:award?<div style={{position:'absolute',top:headerH+25,left:12,right:12,bottom:10,textAlign:'center',fontSize:12,lineHeight:1.6}}><div style={{fontSize:18,fontWeight:900,color:'#a16207'}}>🏆 ACHIEVEMENT CARD</div><b style={{color:settings.theme,fontSize:15}}>GOOD STUDENT</b><div style={{marginTop:10}}>⭐ Keep Learning<br/>⭐ Keep Growing<br/>⭐ Do Your Best</div>{(Array.isArray(student.awards)?student.awards:Array.isArray(student.achievements)?student.achievements:[]).map((a,i)=><div key={i}>{typeof a==='string'?a:(a.title||a.name||a.reason||'Award')}</div>)}</div>:<>
+     <div style={{position:'absolute',top:headerH+24,left:10,right:10,textAlign:'center',fontSize:11,fontWeight:900,color:settings.theme}}>SCHOOL INFORMATION</div>
+     <div style={{position:'absolute',top:headerH+44,left:15,right:15,fontSize:vertical?9:10,lineHeight:1.45,color:settings.textColor}}>
+      <div style={{marginBottom:7}}>If found, please return this card to the school office.</div>
+      {schoolAddress&&<div style={{marginBottom:5}}><b>Address:</b> {schoolAddress}</div>}
+      {contact&&<div style={{marginBottom:4}}><b>Contact:</b> {contact}</div>}
+      {email&&<div style={{marginBottom:4}}><b>Email:</b> {email}</div>}
+      {website&&<div style={{marginBottom:7}}><b>Website:</b> {website}</div>}
+      <b style={{display:'block',color:settings.theme,textAlign:'center',marginTop:8}}>IMPORTANT INSTRUCTIONS</b>
+      <div style={{marginTop:4}}>{settings.backText||'Carry this card while in school. If found, return it to the school office.'}</div>
+     </div>
+     <div style={{position:'absolute',bottom:vertical?12:8,left:10,right:10,height:vertical?32:24,display:'flex',alignItems:'center',justifyContent:'space-between'}}>{branding.stampData&&<img src={branding.stampData} alt="School stamp" style={{width:vertical?30:24,height:vertical?30:24,objectFit:'contain'}}/>}<div style={{flex:1,textAlign:'right',fontSize:7,fontWeight:700}}>{branding.principalSignatureData&&<img src={branding.principalSignatureData} alt="Principal signature" style={{display:'block',marginLeft:'auto',width:55,height:22,objectFit:'contain'}}/>}Principal</div></div>
+     <div style={{position:'absolute',bottom:0,left:0,right:0,height:4,background:settings.theme}}/>
+    </>}
+   </div>;
+  };
  const set=(k,v)=>setSettings(p=>({...p,[k]:v}));
  const dragStart=(key,e)=>{e.preventDefault();e.stopPropagation();e.currentTarget.setPointerCapture?.(e.pointerId);set('activeDrag',key);};
  const dragMove=(key,e)=>{if(settings.activeDrag!==key)return;const rect=e.currentTarget.getBoundingClientRect();const x=Math.max(0,Math.min(88,((e.clientX-rect.left)/rect.width)*100));const y=Math.max(0,Math.min(88,((e.clientY-rect.top)/rect.height)*100));set(key+'Position',{x,y});};
@@ -127,16 +148,54 @@ export default function IDCardsModule({schoolId,schoolName,profile,students=[],s
   }
   if(branding.stampData){try{pdf.addImage(branding.stampData,'PNG',x+4,y+h-13,9,9)}catch{}}return;
  }
- pdf.setDrawColor(settings.theme);pdf.setLineWidth(.7);pdf.roundedRect(x,y,w,h,2,2);if(settings.cardBackground){try{pdf.addImage(settings.cardBackground,pdfImageFormat(settings.cardBackground),x+0.5,y+0.5,w-1,h-1,undefined,'FAST')}catch{}}
- pdf.setFillColor(settings.theme);pdf.rect(x+0.5,y+0.5,w-1,11,'F');if(schoolLogo){try{const lp=(settings.logoPosition&&typeof settings.logoPosition==='object')?settings.logoPosition:{x:4,y:3};pdf.addImage(schoolLogo,pdfImageFormat(schoolLogo),x+w*lp.x/100,y+h*lp.y/100,8,8,undefined,'FAST')}catch{}}
- pdf.setTextColor('#ffffff');pdf.setFont('helvetica','bold');pdf.setFontSize(8);pdf.text(String(branding.schoolName||schoolName||'SCHOOL').slice(0,42),x+w/2,y+5,{align:'center',maxWidth:w-22});pdf.setFontSize(5);pdf.text(String(branding.address||'').slice(0,70),x+w/2,y+8.5,{align:'center',maxWidth:w-8});
- if(side==='front'){
-  const photo=studentPhoto(s);if(photo){try{const pp=(settings.photoPosition&&typeof settings.photoPosition==='object')?settings.photoPosition:{x:7,y:35};pdf.addImage(photo,pdfImageFormat(photo),x+w*pp.x/100,y+h*pp.y/100,16,19,undefined,'FAST')}catch{}}
-  pdf.setTextColor(settings.textColor);pdf.setFont('helvetica','bold');pdf.setFontSize(8);const np=(settings.namePosition&&typeof settings.namePosition==='object')?settings.namePosition:{x:38,y:35};pdf.text(String(s.name||''),x+w*np.x/100,y+h*np.y/100,{maxWidth:w-28});pdf.setFont('helvetica','normal');pdf.setFontSize(6);
-  const fields=settings.frontFields.filter(k=>k==='admissionNo'?settings.showAdmission:k==='className'?settings.showClass:k==='section'?settings.showSection:k==='fatherName'?settings.showFather:k==='motherName'?settings.showMother:k==='dob'?settings.showDob:k==='phone'?settings.showPhone:k==='address'?settings.showAddress:k==='bloodGroup'?settings.showBlood:true);
-  const dp=(settings.detailsPosition&&typeof settings.detailsPosition==='object')?settings.detailsPosition:{x:38,y:46};fields.forEach((k,i)=>{const val=k==='className'?(s.className||'')+' '+(s.section||''):s[k]||'';if(val)pdf.text(`${fieldLabels[k]||k}: ${String(val)}`,x+w*dp.x/100,y+h*dp.y/100+i*4,{maxWidth:w-27});});
-  if(settings.showBarcode)pdf.setFontSize(5);if(settings.showBarcode)pdf.text(`||| ${s.admissionNo||s.id||''} |||`,x+4,y+h-4);
- }else if(awardFor(s)){pdf.setFillColor(255,247,214);pdf.roundedRect(x+3,y+14,w-6,h-17,2,2,'F');pdf.setTextColor(153,93,0);pdf.setFont('helvetica','bold');pdf.setFontSize(11);pdf.text('ACHIEVEMENT CARD',x+w/2,y+23,{align:'center'});pdf.setFontSize(10);pdf.text('GOOD STUDENT',x+w/2,y+31,{align:'center'});pdf.setFontSize(7);pdf.setTextColor(35,85,55);pdf.text('★ Keep Learning   ★ Keep Growing',x+w/2,y+39,{align:'center'});pdf.text('★ Do Your Best ★',x+w/2,y+44,{align:'center'});const awards=Array.isArray(s.awards)?s.awards:Array.isArray(s.achievements)?s.achievements:[];pdf.setFontSize(6);awards.slice(0,4).forEach((a,i)=>pdf.text(String(typeof a==='string'?a:(a.title||a.name||a.reason||'Award')).slice(0,48),x+5,y+51+i*4,{maxWidth:w-10}));if(branding.contact)pdf.text(`School Contact: ${branding.contact}`,x+4,y+h-8);if(branding.principalSignatureData)try{pdf.addImage(branding.principalSignatureData,'PNG',x+w-22,y+h-12,14,6)}catch{}if(branding.stampData)try{pdf.addImage(branding.stampData,'PNG',x+5,y+h-15,10,10)}catch{} }else{pdf.setTextColor(settings.textColor);pdf.setFont('helvetica','bold');pdf.setFontSize(8);pdf.text('SCHOOL INFORMATION',x+w/2,y+18,{align:'center'});pdf.setFont('helvetica','normal');pdf.setFontSize(6);pdf.text(String(settings.backText||''),x+4,y+25,{maxWidth:w-8});if(branding.address)pdf.text(String(branding.address),x+4,y+34,{maxWidth:w-8});if(branding.contact)pdf.text(`School Contact: ${branding.contact}`,x+4,y+h-12);if(settings.showQr)pdf.text(`Student ID: ${s.id||''}`,x+4,y+h-7);if(branding.principalSignatureData)try{pdf.addImage(branding.principalSignatureData,'PNG',x+w-22,y+h-12,14,6)}catch{}if(branding.stampData)try{pdf.addImage(branding.stampData,'PNG',x+5,y+h-15,10,10)}catch{}}
+  const hexRgb=hex=>{const v=String(hex||'#087a3b').replace('#','');return [parseInt(v.slice(0,2),16)||8,parseInt(v.slice(2,4),16)||122,parseInt(v.slice(4,6),16)||59];};
+  const green=hexRgb(settings.theme),yellow=hexRgb(settings.accent||'#facc15'),ink=hexRgb(settings.textColor||'#17324d');
+  pdf.setDrawColor(...green);pdf.setLineWidth(.9);pdf.roundedRect(x,y,w,h,2.2,2.2);
+  if(settings.cardBackground){try{pdf.addImage(settings.cardBackground,pdfImageFormat(settings.cardBackground),x+.5,y+.5,w-1,h-1,undefined,'FAST')}catch{}}
+  const vertical=h>=w,headH=vertical?20:15,scale=Math.min(w/54,h/85.6);
+  pdf.setFillColor(...green);pdf.roundedRect(x+.5,y+.5,w-1,headH+1,2,2,'F');
+  pdf.setFillColor(...yellow);pdf.rect(x+.5,y+headH-1,w-1,1.4,'F');
+  if(schoolLogo){try{pdf.addImage(schoolLogo,pdfImageFormat(schoolLogo),x+2.2,y+2,8,8,undefined,'FAST')}catch{}}
+  pdf.setTextColor(255,255,255);pdf.setFont('helvetica','bold');pdf.setFontSize(vertical?8:9);
+  pdf.text(String(branding.schoolName||branding.name||schoolName||'SCHOOL NAME').slice(0,42),x+w/2+3,y+5.2,{align:'center',maxWidth:w-14});
+  pdf.setFillColor(255,223,25);pdf.roundedRect(x+w*.32,y+6.5,w*.36,3,1.2,1.2,'F');
+  pdf.setTextColor(20,45,28);pdf.setFontSize(4.5);pdf.text(String(branding.medium||branding.schoolType||branding.schoolMedium||'ENGLISH MEDIUM').slice(0,30),x+w/2,y+8.7,{align:'center',maxWidth:w*.34});
+  pdf.setTextColor(255,255,255);pdf.setFont('helvetica','normal');pdf.setFontSize(4);
+  const addr=[branding.address,branding.city,branding.district,branding.state,branding.pinCode].filter(Boolean).join(', ')||branding.schoolAddress||'';
+  if(addr)pdf.text(addr.slice(0,85),x+w/2,y+11.5,{align:'center',maxWidth:w-13});
+  if(side==='front'){
+   const badgeY=y+headH+3;pdf.setFillColor(225,29,46);pdf.roundedRect(x+w*.18,badgeY,w*.64,4.3,2,2,'F');pdf.setTextColor(255,255,255);pdf.setFont('helvetica','bold');pdf.setFontSize(5.5);pdf.text('STUDENT ID CARD',x+w/2,badgeY+2.9,{align:'center'});
+   const photo=studentPhoto(s),photoX=x+3.2,photoY=badgeY+7.5,photoW=vertical?15:18,photoH=vertical?20:22;
+   if(photo){try{pdf.addImage(photo,pdfImageFormat(photo),photoX,photoY,photoW,photoH,undefined,'FAST')}catch{}}
+   else{pdf.setDrawColor(...green);pdf.roundedRect(photoX,photoY,photoW,photoH,1,1);pdf.setFontSize(4);pdf.setTextColor(100,116,139);pdf.text('PHOTO',photoX+photoW/2,photoY+photoH/2,{align:'center'});}
+   const fields=(settings.frontFields||defaults.frontFields).filter(k=>({admissionNo:settings.showAdmission,className:settings.showClass,section:settings.showSection,fatherName:settings.showFather,motherName:settings.showMother,dob:settings.showDob,phone:settings.showPhone,address:settings.showAddress,bloodGroup:settings.showBlood}[k]!==false));
+   const tx=photoX+photoW+2.5,tw=w-(tx-x)-2.5;pdf.setTextColor(...ink);pdf.setFont('helvetica','bold');pdf.setFontSize(vertical?6.3:7);pdf.text(String(s.name||'Student Name').slice(0,34),tx,photoY+2,{maxWidth:tw});
+   pdf.setFont('helvetica','normal');pdf.setFontSize(vertical?4.7:5.2);
+   let yy=photoY+5.5;fields.forEach(k=>{const v=fieldValue(s,k);if(v&&yy<y+h-22){const label=fieldLabels[k]||k;const line=`${label}: ${String(v)}`;pdf.text(line.slice(0,90),tx,yy,{maxWidth:tw});yy+=3.35;}});
+   // Barcode band, signatures and school stamp occupy a fixed footer zone.
+   const barY=y+h-19,barX=x+4,barW=w*.58,barH=4.2;let bx=barX;const code=String(s.admissionNo||s.id||'IPS');
+   for(let i=0;i<Math.min(70,code.length*5+18)&&bx<barX+barW;i++){const wide=((code.charCodeAt(i%code.length)+i*7)%4===0)?0.48:0.22;pdf.setFillColor(20,20,20);pdf.rect(bx,barY,wide,barH,'F');bx+=wide+.22;}
+   if(settings.showQr){pdf.setDrawColor(20,20,20);pdf.rect(x+w-11,barY-1,7,7);pdf.setFontSize(3);pdf.text('ID',x+w-7.5,barY+3.5,{align:'center'});}
+   const sigY=y+h-11.2;
+   if(branding.managerSignatureData){try{pdf.addImage(branding.managerSignatureData,pdfImageFormat(branding.managerSignatureData),x+3,sigY-3,11,4,undefined,'FAST')}catch{}}
+   if(branding.stampData){try{pdf.addImage(branding.stampData,pdfImageFormat(branding.stampData),x+w/2-4,sigY-5,8,8,undefined,'FAST')}catch{}}
+   if(branding.principalSignatureData){try{pdf.addImage(branding.principalSignatureData,pdfImageFormat(branding.principalSignatureData),x+w-14,sigY-3,11,4,undefined,'FAST')}catch{}}
+   pdf.setTextColor(...ink);pdf.setFont('helvetica','bold');pdf.setFontSize(3.8);pdf.text('Manager',x+8.5,y+h-5.5,{align:'center'});pdf.text('Principal',x+w-8.5,y+h-5.5,{align:'center'});
+   pdf.setFillColor(...green);pdf.rect(x+.7,y+h-3.7,w-1.4,3,'F');pdf.setTextColor(255,255,255);pdf.setFontSize(4.5);pdf.text(`Session : ${settings.academicYear||'2026-27'}`,x+w/2,y+h-1.6,{align:'center'});
+  }else if(awardFor(s)){
+   pdf.setTextColor(153,93,0);pdf.setFont('helvetica','bold');pdf.setFontSize(10);pdf.text('ACHIEVEMENT CARD',x+w/2,y+headH+12,{align:'center'});pdf.setFontSize(9);pdf.text('GOOD STUDENT',x+w/2,y+headH+19,{align:'center'});pdf.setFontSize(6.5);pdf.setTextColor(35,85,55);pdf.text('Keep Learning  ·  Keep Growing',x+w/2,y+headH+26,{align:'center'});pdf.text('Do Your Best',x+w/2,y+headH+31,{align:'center'});
+   const awards=Array.isArray(s.awards)?s.awards:Array.isArray(s.achievements)?s.achievements:[];pdf.setFontSize(5.5);awards.slice(0,4).forEach((a,i)=>pdf.text(String(typeof a==='string'?a:(a.title||a.name||a.reason||'Award')).slice(0,48),x+4,y+headH+38+i*4,{maxWidth:w-8}));
+  }else{
+   pdf.setTextColor(...green);pdf.setFont('helvetica','bold');pdf.setFontSize(7);pdf.text('SCHOOL INFORMATION',x+w/2,y+headH+8,{align:'center'});
+   pdf.setTextColor(...ink);pdf.setFont('helvetica','normal');pdf.setFontSize(5.5);let yy=y+headH+14;
+   const backLines=[settings.backText||'If found, please return this card to the school office.',addr,contact?`Contact: ${contact}`:'',email?`Email: ${email}`:'',website?`Website: ${website}`:''];
+   backLines.filter(Boolean).forEach(line=>{const parts=pdf.splitTextToSize(String(line),w-9);pdf.text(parts.slice(0,2),x+4.5,yy);yy+=Math.min(parts.length,2)*3.3+1.3;});
+   pdf.setTextColor(...green);pdf.setFont('helvetica','bold');pdf.setFontSize(6);pdf.text('IMPORTANT INSTRUCTIONS',x+w/2,Math.min(yy+2,y+h-17),{align:'center'});
+   pdf.setTextColor(...ink);pdf.setFont('helvetica','normal');pdf.setFontSize(4.8);pdf.text('Carry this card while in school. Show it on demand. If found, return it to the school office.',x+4.5,Math.min(yy+6,y+h-12),{maxWidth:w-9});
+   if(branding.stampData){try{pdf.addImage(branding.stampData,pdfImageFormat(branding.stampData),x+4,y+h-10,7,7,undefined,'FAST')}catch{}}
+   if(branding.principalSignatureData){try{pdf.addImage(branding.principalSignatureData,pdfImageFormat(branding.principalSignatureData),x+w-17,y+h-9,12,4,undefined,'FAST')}catch{}}
+  }
+
  };
  const exportPdf=async(share=false,scope='selected')=>{const chosen=scope==='school'?allStudentRecords:scope==='class'?eligible:eligible.filter(s=>selected.includes(s.id));if(!chosen.length)return setErr('Select at least one student.');setBusy(true);setErr('');try{const [w,h]=cardSize;const pdf=new jsPDF({orientation:w>h?'landscape':'portrait',unit:'mm',format:[w+10,h+10]});chosen.forEach((s,i)=>{if(i)pdf.addPage();drawCard(pdf,s,'front');if(settings.layout==='frontBack'){pdf.addPage();drawCard(pdf,s,'back')}});const filename=`ID-Cards-${year}-${classFilter.replace(/\s/g,'-')}.pdf`;if(share&&navigator.share&&navigator.canShare){const file=new File([pdf.output('blob')],filename,{type:'application/pdf'});if(navigator.canShare({files:[file]})){await navigator.share({title:'Student ID Cards',files:[file]});setMsg('PDF share sheet opened.');}else{pdf.save(filename);setMsg(`${chosen.length} student ID card(s) exported to PDF.`)}}else{pdf.save(filename);setMsg(`${chosen.length} student ID card(s) exported to PDF.`)}}catch(e){if(e?.name!=='AbortError')setErr(e.message||'PDF export failed.')}finally{setBusy(false)}};
  if(loading)return <section className="workspace"><p>Loading ID Cards…</p></section>;
