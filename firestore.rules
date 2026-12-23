@@ -1614,6 +1614,22 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+
+    // ADMISSION COMPLETION SETTINGS — each school controls its own required fields.
+    // Teachers may read the settings to display the same completion percentage;
+    // only that school's Admin (or Super Admin) may change the configuration.
+    match /schoolAdmissionCompletionSettings/{schoolId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(schoolId)
+        || (teacherIsUidLinkedAndActive() && userDoc().data.schoolId == schoolId);
+      allow create, update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(schoolId)
+          && request.resource.data.schoolId == schoolId
+          && request.resource.data.requiredFields is list
+          && request.resource.data.requiredFields.size() > 0);
+      allow delete: if isSuperAdmin() || belongsToMyActiveSchool(schoolId);
+    }
+
     // Existing Super Admin fallback — preserved.
     match /{collection}/{document=**} {
       allow read, write: if isSuperAdmin() && collection != 'schools';
