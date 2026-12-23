@@ -213,7 +213,7 @@ service cloud.firestore {
       // must not block an otherwise correctly linked teacher.
       return teacherIsUidLinkedAndActive()
         && teacherConfiguredPermission('Admission', 'Add') == true
-        && teacherClassAccess(studentData.className)
+        && (!('className' in studentData) || studentData.className == '' || teacherClassAccess(studentData.className))
         && studentData.schoolId == teacherDoc().data.schoolId
         && studentData.status == 'Active';
     }
@@ -221,7 +221,7 @@ service cloud.firestore {
       return teacherIsUidLinkedAndActive()
         && (teacherConfiguredPermission('Admission', 'Add') == true
           || teacherConfiguredPermission('Admission', 'Edit') == true)
-        && teacherClassAccess(oldData.className)
+        && (oldData.className == '' || teacherClassAccess(oldData.className))
         && oldData.schoolId == teacherDoc().data.schoolId
         && newData.schoolId == oldData.schoolId
         && newData.className == oldData.className
@@ -233,12 +233,14 @@ service cloud.firestore {
       // with the app's generated/synthetic login email.
       return teacherIsUidLinkedAndActive()
         && teacherConfiguredPermission('Admission', 'Edit') == true
-        && teacherClassAccess(oldData.className)
+        && (teacherClassAccess(oldData.className)
+          || ((!('className' in oldData) || oldData.className == '') && (newData.className == '' || teacherClassAccess(newData.className))))
         && oldData.schoolId == teacherDoc().data.schoolId
         && newData.schoolId == oldData.schoolId
-        && newData.className == oldData.className
+        && (newData.className == oldData.className
+          || oldData.className == '' || !('className' in oldData))
         && newData.diff(oldData).affectedKeys().hasOnly([
-          'name', 'admissionNo', 'penNumber', 'aadhaarLast4',
+          'name', 'className', 'admissionNo', 'penNumber', 'aadhaarLast4',
           'studentAadhaar', 'fatherAadhaar', 'motherAadhaar',
           'fatherOccupation', 'motherOccupation', 'admissionDate',
           'fatherName', 'motherName', 'section', 'dob', 'gender', 'phone',
@@ -734,7 +736,7 @@ service cloud.firestore {
         return teacherIsUidLinkedAndActive()
           && (teacherConfiguredPermission('Admission', 'Add') == true
             || teacherConfiguredPermission('Admission', 'Edit') == true)
-          && teacherClassAccess(data.className)
+          && (data.className == '' || teacherClassAccess(data.className))
           && data.schoolId == teacherDoc().data.schoolId;
       }
       allow get: if isSuperAdmin()
