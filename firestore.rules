@@ -849,6 +849,24 @@ service cloud.firestore {
           && request.resource.data.createdBy == request.auth.uid);
       allow update, delete: if isSuperAdmin();
     }
+    // PARENT CALL REMARKS — shared by Fee Dues and Fee Defaulter screens.
+    // Each call is a separate record so previous conversations remain available.
+    match /parentCallRemarks/{remarkId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.studentId is string
+          && request.resource.data.remark is string
+          && request.resource.data.remark.size() > 0);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.studentId == resource.data.studentId);
+      allow delete: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+
     match /feePayments/{paymentId} {
       allow read: if isSuperAdmin()
         || belongsToMyActiveSchool(resource.data.schoolId)
