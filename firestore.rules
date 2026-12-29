@@ -852,19 +852,31 @@ service cloud.firestore {
     // PARENT CALL REMARKS — shared by Fee Dues and Fee Defaulter screens.
     // Each call is a separate record so previous conversations remain available.
     match /parentCallRemarks/{remarkId} {
+      // School Admin has full access. Teachers must be explicitly granted the
+      // matching Parent Communication action and remain limited to assigned classes.
       allow read: if isSuperAdmin()
-        || belongsToMyActiveSchool(resource.data.schoolId);
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || (resource.data.schoolId == userDoc().data.schoolId
+          && teacherCanPerform('Parent Communication & Call Remarks', 'View', resource.data.className));
       allow create: if isSuperAdmin()
         || (belongsToMyActiveSchool(request.resource.data.schoolId)
           && request.resource.data.studentId is string
           && request.resource.data.remark is string
-          && request.resource.data.remark.size() > 0);
+          && request.resource.data.remark.size() > 0)
+        || (request.resource.data.schoolId == userDoc().data.schoolId
+          && request.resource.data.studentId is string
+          && request.resource.data.remark is string
+          && request.resource.data.remark.size() > 0
+          && teacherCanPerform('Parent Communication & Call Remarks', 'Add', request.resource.data.className));
+      // Remarks are append-only for teachers; only School Admin may update them.
       allow update: if isSuperAdmin()
         || (belongsToMyActiveSchool(resource.data.schoolId)
           && request.resource.data.schoolId == resource.data.schoolId
           && request.resource.data.studentId == resource.data.studentId);
       allow delete: if isSuperAdmin()
-        || belongsToMyActiveSchool(resource.data.schoolId);
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || (resource.data.schoolId == userDoc().data.schoolId
+          && teacherCanPerform('Parent Communication & Call Remarks', 'Delete', resource.data.className));
     }
 
     match /feePayments/{paymentId} {
