@@ -32,6 +32,7 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
  const [receiptPeriod,setReceiptPeriod]=useState('Daily'),[receiptDay,setReceiptDay]=useState(todayLocal()),[receiptMonth,setReceiptMonth]=useState(todayLocal().slice(0,7)),[receiptYear,setReceiptYear]=useState(year),[receiptClass,setReceiptClass]=useState('All Classes');
  const [duesClass,setDuesClass]=useState('All Classes'),[duesMonth,setDuesMonth]=useState('All Months'),[duesStudentId,setDuesStudentId]=useState(''),[duesSummaryMode,setDuesSummaryMode]=useState('Class-wise');
  const [defaulterPercent,setDefaulterPercent]=useState('20'),[defaulterStudentId,setDefaulterStudentId]=useState('');
+ const [followUpSettings,setFollowUpSettings]=useState({minimumPending:2000,manualStudentIds:[],enabled:true}),[followUpSettingsSaving,setFollowUpSettingsSaving]=useState(false);
  const [ledgerClass,setLedgerClass]=useState('All Classes'),[ledgerSearch,setLedgerSearch]=useState(''),[ledgerStudentId,setLedgerStudentId]=useState('');
  const [newSession,setNewSession]=useState('2027-28'),[promotionPreview,setPromotionPreview]=useState(false),[feeUpdateClass,setFeeUpdateClass]=useState(''),[bulkSchoolFee,setBulkSchoolFee]=useState(''),[feeUpdateRoute,setFeeUpdateRoute]=useState(''),[bulkVanFee,setBulkVanFee]=useState(''),[sessionBusy,setSessionBusy]=useState(false);
  useEffect(()=>{
@@ -60,6 +61,23 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
   });
   setLoading(false);return()=>unsubs.forEach(u=>u());
  },[schoolId,isTeacher,active,profile?.classes,teacherPermissions.classAccess,canViewParentCommunication]);
+ useEffect(()=>{
+  if(!schoolId)return;
+  let live=true;
+  getDoc(doc(db,'schoolPermissions',schoolId)).then(snap=>{
+   if(!live)return;
+   const saved=snap.exists()?snap.data().parentFollowUpSettings:null;
+   if(saved&&typeof saved==='object')setFollowUpSettings({minimumPending:Math.max(0,Number(saved.minimumPending)||2000),manualStudentIds:Array.isArray(saved.manualStudentIds)?saved.manualStudentIds:[],enabled:saved.enabled!==false});
+  }).catch(e=>console.warn('Follow-up settings could not be loaded:',e));
+  return()=>{live=false;};
+ },[schoolId]);
+ const saveFollowUpSettings=async(next)=>{
+  if(isTeacher||profile?.role!=='schooladmin'){setError('Only School Admin can change Defaulter Follow-up settings.');return;}
+  setFollowUpSettingsSaving(true);
+  try{await setDoc(doc(db,'schoolPermissions',schoolId),{parentFollowUpSettings:next,updatedAt:serverTimestamp(),updatedBy:userId||profile?.uid||''},{merge:true});setFollowUpSettings(next);setMessage('Defaulter Follow-up settings saved. Existing Defaulter calculation is unchanged.');}
+  catch(e){setError(e.message||'Follow-up settings could not be saved.');}
+  finally{setFollowUpSettingsSaving(false);}
+ };
  const isFinanceActiveStudent=s=>!s.passedOut&&!['passed out','transferred','inactive','left','deleted'].includes(String(s.status||'').trim().toLowerCase())&&s.isActive!==false;
  const activeStudents=students.filter(isFinanceActiveStudent);
  const collectionClasses=getClassOptionsWithLegacy([...CLASS_OPTIONS.map(item=>item.value),...students,...payments,...structures].map(item=>typeof item==='string'?item:item.className)).map(item=>item.value);
@@ -673,6 +691,9 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
    }).filter(g=>g.rows.length);
    const allRows=groups.flatMap(g=>g.rows);
    const selected=allRows.find(x=>x.st.id===defaulterStudentId)||null;
+   const autoFollowUpIds=followUpSettings.enabled?allRows.filter(x=>x.pending>=Number(followUpSettings.minimumPending||0)).map(x=>x.st.id):[];
+   const followUpIds=[...new Set([...autoFollowUpIds,...(followUpSettings.manualStudentIds||[])])];
+   const followUpRows=allRows.filter(x=>followUpIds.includes(x.st.id));
    const categoryNames=['Monthly School Fee','Monthly Van Fee','Admission Fee','Renewal Fee','Exam Fee','Other Fee'];
    const categorySummary=st=>{
     const due=feeDueDetails(st,year);const paidRows=activePayments.filter(p=>p.studentId===st.id&&paymentBelongsToSession(p,year));
@@ -702,11 +723,22 @@ export default function FinanceModule({active,schoolId,schoolName,students,profi
    const reportHtml=`<h2>Fee Defaulter Report · ${year} · More than ${pct}% pending</h2>${groups.map(g=>`<h3>${escapeHtml(g.cls)}</h3>${table(['Student','Admission No.','Pending','Pending %'],g.rows.map(x=>[x.st.name,x.st.admissionNo||'—',money(x.pending),x.percent.toFixed(1)+'%']))}`).join('')}`;
    return <div style={{display:'grid',gap:14}}>
     <div className="finance-card" style={{padding:14}}><h3 style={{marginTop:0}}>Fee Defaulter Management · {year}</h3><p className="muted">Only students whose outstanding fee is greater than the selected percentage of their applicable session fee are listed. Future monthly dues are excluded.</p>
+     <div className="finance-card" style={{padding:12,margin:'12px 0',border:'1px solid #bfdbfe',background:'#f8fbff'}}>
+      <h4 style={{margin:'0 0 8px'}}>Parent Follow-up Settings · School Admin</h4>
+      <p className="muted" style={{margin:'0 0 10px'}}>यह सेटिंग केवल Follow-up चयन को नियंत्रित करती है। ऊपर की मौजूदा Defaulter प्रतिशत सूची और उसकी गणना नहीं बदलेगी।</p>
+      <div style={formGrid}>
+       <label style={labelStyle}>Minimum Pending Fee (₹)<input style={inputStyle} type="number" min="0" value={followUpSettings.minimumPending} disabled={isTeacher||profile?.role!=='schooladmin'} onChange={e=>setFollowUpSettings(v=>({...v,minimumPending:e.target.value}))}/></label>
+       <label style={{...labelStyle,display:'flex',alignItems:'center',gap:8}}><input type="checkbox" checked={followUpSettings.enabled} disabled={isTeacher||profile?.role!=='schooladmin'} onChange={e=>setFollowUpSettings(v=>({...v,enabled:e.target.checked}))}/> Enable automatic amount-based selection</label>
+      </div>
+      {!isTeacher&&profile?.role==='schooladmin'&&<button type="button" style={primary} disabled={followUpSettingsSaving} onClick={()=>saveFollowUpSettings({...followUpSettings,minimumPending:Math.max(0,Number(followUpSettings.minimumPending)||0)})}>{followUpSettingsSaving?'Saving…':'Save Follow-up Settings'}</button>}
+      <div style={{marginTop:10,fontSize:13,color:'#334155'}}>Automatic selected: <b>{autoFollowUpIds.length}</b> · Manual selected: <b>{(followUpSettings.manualStudentIds||[]).filter(id=>allRows.some(x=>x.st.id===id)).length}</b> · Total Follow-up: <b>{followUpRows.length}</b></div>
+     </div>
      <div style={formGrid}><label style={labelStyle}>Academic Session<select style={inputStyle} value={year} onChange={e=>{setYear(e.target.value);setDefaulterStudentId('');}}>{[...new Set([year,...structures.map(x=>x.academicYear).filter(Boolean)])].sort().reverse().map(y=><option key={y}>{y}</option>)}</select></label><label style={labelStyle}>Pending Percentage (%)<input style={inputStyle} type="number" min="0" max="100" step="0.1" value={defaulterPercent} onChange={e=>{setDefaulterPercent(e.target.value);setDefaulterStudentId('');}}/></label></div>
+     <div style={{padding:12,border:'1px solid #e2e8f0',borderRadius:10,background:'#fff'}}> <b>Selected for Parent Follow-up: {followUpRows.length}</b><div className="muted" style={{fontSize:12,marginTop:4}}>केवल इस सूची के विद्यार्थियों के लिए Call & Remarks Follow-up होगा। Follow-up date remarks में सेव होगी। पूरी फीस जमा होने पर विद्यार्थी मौजूदा Defaulter सूची से अपने नियमों के अनुसार हटेगा और यहाँ से भी स्वतः बाहर हो जाएगा।</div></div>
      <div style={statsGrid}><div className="finance-card"><small>Defaulter Students</small><h2>{allRows.length}</h2></div><div className="finance-card"><small>Total Pending</small><h2>{money(allRows.reduce((a,x)=>a+x.pending,0))}</h2></div><div className="finance-card"><small>Classes with Defaulters</small><h2>{groups.length}</h2></div></div>
      <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button style={secondary} onClick={()=>{const w=window.open('','_blank');if(!w)return;w.document.write(`<html><head><title>Fee Defaulter Report</title></head><body><h1>${escapeHtml(schoolName||'School')}</h1>${reportHtml}<script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close();}}>PDF / Print</button><button style={secondary} onClick={()=>{const text=allRows.map(x=>`${x.st.className},${x.st.name},${x.st.admissionNo||''},${money(x.pending)},${x.percent.toFixed(1)}%`).join('\n');navigator.clipboard?.writeText(`Class,Student,Admission No,Pending,Pending %\n${text}`).then(()=>setMessage('Defaulter list copied.')).catch(()=>setError('Copy unavailable.'));}}>Copy List</button><button style={secondary} onClick={()=>{const text=allRows.map(x=>`${x.st.className} · ${x.st.name} · ${money(x.pending)} pending (${x.percent.toFixed(1)}%)`).join('\n');if(navigator.share)navigator.share({title:'Fee Defaulter List',text}).catch(()=>{});else navigator.clipboard?.writeText(text).then(()=>setMessage('List copied for sharing.'));}}>Share</button></div>
     </div>
-    {groups.length?groups.map(group=><div key={group.cls} className="finance-card" style={{padding:13}}><h3 style={{marginTop:0}}>{getClassLabel(group.cls)} · {group.rows.length} Students</h3>{renderTable(['Student','Father Name','Mobile','Pending Fee','Pending %','Call & Remarks','Details'],group.rows.map(x=>[<button type="button" style={{...secondary,padding:'5px 8px'}} onClick={()=>setDefaulterStudentId(x.st.id)}>{x.st.name}</button>,x.st.fatherName||'—',x.st.phone||x.st.whatsapp||'—',money(x.pending),x.percent.toFixed(1)+'%',parentCallPanel(x.st),<button style={primary} onClick={()=>setDefaulterStudentId(x.st.id)}>View Details</button>]))}</div>):<p className="muted">No students have more than {pct}% applicable fees pending for {year}.</p>}
+    {groups.length?groups.map(group=><div key={group.cls} className="finance-card" style={{padding:13}}><h3 style={{marginTop:0}}>{getClassLabel(group.cls)} · {group.rows.length} Students</h3>{renderTable(['Student','Father Name','Mobile','Pending Fee','Pending %','Follow-up','Call & Remarks','Details'],group.rows.map(x=>[<button type="button" style={{...secondary,padding:'5px 8px'}} onClick={()=>setDefaulterStudentId(x.st.id)}>{x.st.name}</button>,x.st.fatherName||'—',x.st.phone||x.st.whatsapp||'—',money(x.pending),x.percent.toFixed(1)+'%',<label style={{display:'flex',alignItems:'center',gap:5,fontSize:12}}><input type="checkbox" checked={followUpIds.includes(x.st.id)} disabled={isTeacher||profile?.role!=='schooladmin'} onChange={e=>{const ids=new Set(followUpSettings.manualStudentIds||[]);if(e.target.checked)ids.add(x.st.id);else ids.delete(x.st.id);saveFollowUpSettings({...followUpSettings,manualStudentIds:[...ids]});}}/> {autoFollowUpIds.includes(x.st.id)?'Auto':'Manual'}</label>,followUpIds.includes(x.st.id)?parentCallPanel(x.st):<small className="muted">Not selected for follow-up</small>,<button style={primary} onClick={()=>setDefaulterStudentId(x.st.id)}>View Details</button>]))}</div>):<p className="muted">No students have more than {pct}% applicable fees pending for {year}.</p>}
     {selected&&<div className="finance-card" style={{padding:14}}><div style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><div><h3 style={{margin:'0 0 5px'}}>{selected.st.name}</h3><p className="muted">{getClassLabel(selected.st.className)} · Father: {selected.st.fatherName||'—'} · Mobile: {selected.st.phone||selected.st.whatsapp||'—'} · Admission: {selected.st.admissionNo||'—'}</p></div><button style={secondary} onClick={()=>setDefaulterStudentId('')}>Close</button></div>
      <div style={statsGrid}><div className="finance-card"><small>Applicable Fee</small><h3>{money(selected.applicable)}</h3></div><div className="finance-card"><small>Total Paid</small><h3 style={{color:'#15803d'}}>{money(selected.paidTotal)}</h3></div><div className="finance-card"><small>Pending</small><h3 style={{color:'#b91c1c'}}>{money(selected.pending)}</h3></div><div className="finance-card"><small>Pending %</small><h3>{selected.percent.toFixed(1)}%</h3></div></div>
      <h4>Category-wise Fee Details</h4>{renderTable(['Fee Category','Total Applicable','Paid','Unpaid / Pending','Status'],categorySummary(selected.st).map(x=>[x.name,money(x.total),money(x.paid),money(x.pending),x.pending<=0?'Paid':x.paid>0?'Partially Paid':'Unpaid']))}
