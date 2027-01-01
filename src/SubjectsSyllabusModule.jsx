@@ -204,9 +204,10 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
     }else{
      const created=await addDoc(collection(db,'schoolSubjects'),{...payload,createdAt:serverTimestamp(),createdBy:profile?.uid||''});
      subjectDocId=created.id;
-     // Subject Master is the source of truth for every module. The subject
-     // document above is the primary save; legacy syllabus-plan linking is
-     // best-effort only and must never block the subject save or form close.
+
+     // Keep the central Subject Master write independent from legacy syllabus
+     // migration. A rules/query failure while linking an old plan must not make
+     // a successfully-created subject look unsaved or keep the form open.
      try{
       const planSnap=await getDocs(query(
        collection(db,'syllabusPlans'),
@@ -235,11 +236,11 @@ export default function SubjectsSyllabusModule({schoolId,schoolName,profile,isTe
       }
      }catch(planError){
       planSyncWarning=true;
-      console.warn('Subject saved, but legacy syllabus-plan linking could not be synced:',planError);
+      console.warn('Subject created, but legacy syllabus-plan linking needs rules review:',planError);
      }
     }
    }
-   setShowSubjectForm(false);setNotice(editingSubject?(planSyncWarning?`Subject updated and teacher assignment saved. ${syncedPlans} syllabus plan(s) synced; some plan links could not be updated due to Firebase permission/query rules. Existing chapters, topics and completion history were preserved.`:`Subject updated. Teacher assignment and legacy syllabus links synced to ${syncedPlans} plan(s); chapters, topics and completion history were preserved.`):(planSyncWarning?`${rows.length} subject(s) saved successfully. Some old syllabus-plan links could not be synced; the Subject Master records are saved and remain available to connected modules.`:`${rows.length} subject(s) saved successfully. Existing matching syllabus plans linked: ${syncedPlans}.`));
+   setShowSubjectForm(false);setNotice(editingSubject?(planSyncWarning?`Subject updated and teacher assignment saved. ${syncedPlans} syllabus plan(s) synced; some plan links could not be updated due to Firebase permission/query rules. Existing chapters, topics and completion history were preserved.`:`Subject updated. Teacher assignment and legacy syllabus links synced to ${syncedPlans} plan(s); chapters, topics and completion history were preserved.`):(planSyncWarning?`${rows.length} subject(s) saved successfully. Existing syllabus plan linking needs a separate Firebase Rules review; the Subject Master records are saved.`:`${rows.length} subject(s) saved successfully. Existing matching syllabus plans linked: ${syncedPlans}.`));
   }catch(e){setError(errText(e));}finally{setBusy(false);}
  };
  const disableSubject=async s=>{if(!isAdmin||!window.confirm(`Disable ${s.subjectName}? Existing syllabus history will remain.`))return;try{await updateDoc(doc(db,'schoolSubjects',s.id),{status:'Disabled',updatedAt:serverTimestamp()});setNotice('Subject disabled. Existing syllabus is preserved.');}catch(e){setError(errText(e));}};
