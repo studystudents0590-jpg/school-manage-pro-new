@@ -9,9 +9,9 @@ const soft={...btn,background:'#eef2ff',color:'#1e40af'};
 const today=()=>new Date().toLocaleDateString('en-CA');
 const displayDate=value=>{if(!value)return '';const [y,m,d]=value.split('-').map(Number);return new Date(y,m-1,d).toLocaleDateString('en-IN',{day:'2-digit',month:'long',year:'numeric'});};
 const defaults={
- Complete:'Dear Parent, your child {student_name} ({class}) has completed today\\'s {subject} homework dated {date}. Thank you, {school_name}.',
- Partial:'Dear Parent, your child {student_name} ({class}) has partially completed today\\'s {subject} homework dated {date}. Remarks: {remarks}. Kindly ensure the remaining work is completed. {school_name}.',
- 'Not Done':'Dear Parent, your child {student_name} ({class}) has not completed today\\'s {subject} homework dated {date}. Kindly ensure completion. {school_name}.'
+ Complete:'Dear Parent, your child {student_name} ({class}) has completed today\'s {subject} homework dated {date}. Thank you, {school_name}.',
+ Partial:'Dear Parent, your child {student_name} ({class}) has partially completed today\'s {subject} homework dated {date}. Remarks: {remarks}. Kindly ensure the remaining work is completed. {school_name}.',
+ 'Not Done':'Dear Parent, your child {student_name} ({class}) has not completed today\'s {subject} homework dated {date}. Kindly ensure completion. {school_name}.'
 };
 const phoneOf=s=>s.parentPhone||s.guardianPhone||s.fatherMobile||s.motherMobile||s.mobile||s.phone||s.contactNumber||'';
 export default function HomeworkCheckingModule({schoolId,schoolName,profile,students=[],isTeacher=false,availableSubjects=[]}){
@@ -19,8 +19,7 @@ export default function HomeworkCheckingModule({schoolId,schoolName,profile,stud
  const [rows,setRows]=useState([]),[checks,setChecks]=useState({}),[remarks,setRemarks]=useState({}),[templates,setTemplates]=useState(defaults),[showTemplates,setShowTemplates]=useState(false),[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
  useEffect(()=>{try{const saved=localStorage.getItem(`homework-message-templates-${schoolId}`);if(saved)setTemplates({...defaults,...JSON.parse(saved)});}catch{}},[schoolId]);
  const saveTemplates=()=>{try{localStorage.setItem(`homework-message-templates-${schoolId}`,JSON.stringify(templates));setMsg('Message templates saved on this device.');}catch{setMsg('Could not save templates on this device.');}};
- useEffect(()=>{try{const saved=localStorage.getItem(`homework-message-templates-${schoolId}`);if(saved)setTemplates({...defaults,...JSON.parse(saved)});}catch{}},[schoolId]);
- const saveTemplates=()=>{try{localStorage.setItem(`homework-message-templates-${schoolId}`,JSON.stringify(templates));setMsg('Message templates saved on this device.');}catch{setMsg('Could not save templates on this device.');}};
+
  const classes=useMemo(()=>CLASS_OPTIONS,[ ]);
  const roster=useMemo(()=>students.filter(s=>normalizeClassKey(s.className)===normalizeClassKey(className)),[students,className]);
  useEffect(()=>{
