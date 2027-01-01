@@ -3,6 +3,7 @@ import {addDoc,collection,deleteDoc,doc,getDoc,getDocs,onSnapshot,query,serverTi
 import {getDownloadURL,ref,uploadBytes} from 'firebase/storage';
 import {auth,db,storage} from './firebase';
 import {CLASS_LIST,getClassOptionsWithLegacy,getClassLabel,normalizeClassKey} from './classSystem';
+import HomeworkCheckingModule from './HomeworkCheckingModule.jsx';
 
 const field={width:'100%',padding:10,border:'1px solid #cbd5e1',borderRadius:9,boxSizing:'border-box',background:'#fff'};
 const btn={padding:'10px 14px',border:0,borderRadius:9,background:'#2457d6',color:'#fff',fontWeight:700,cursor:'pointer'};
@@ -243,7 +244,8 @@ export default function HomeworkModule({schoolId,schoolName,profile,students=[],
  return <section className="workspace">
   <div className="section-head"><div><h2>📖 Homework Management</h2><p>{schoolName||profile?.schoolName||'School'} · Assign, share, submit and check homework</p></div><button className="back" onClick={onBack}>← Back</button></div>
   {error&&<div className="pending" style={{background:'#fee2e2',color:'#991b1b'}}>{error}</div>}{notice&&<div className="pending" style={{background:'#dcfce7',color:'#166534'}}>{notice}</div>}
-  <div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'14px 0'}}>{(isParent?['My Homework']:['Assignments',...((isAdmin||isTeacher)?['Create Homework']:[])]).map(t=><button key={t} style={tab===t?btn:soft} onClick={()=>{setTab(t);setError('');}}>{t}</button>)}</div>
+  <div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'14px 0'}}>{(isParent?['My Homework']:['Assignments',...((isAdmin||isTeacher)?['Create Homework','Homework Checking']:[])]).map(t=><button key={t} style={tab===t?btn:soft} onClick={()=>{setTab(t);setError('');}}>{t}</button>)}</div>
+  {tab==='Homework Checking'&&(isAdmin||isTeacher)&&<HomeworkCheckingModule schoolId={schoolId} schoolName={schoolName||profile?.schoolName||''} profile={profile} students={students} isTeacher={isTeacher} availableSubjects={schoolSubjects}/>}
   {loading?<p>Loading homework…</p>:null}
   {(tab==='Assignments'||tab==='My Homework')&&!loading&&<>{visibleAssignments.length?visibleAssignments.map(assignmentCard):<div className="pending">No homework found for this class yet.</div>}</>}
   {tab==='Create Homework'&&(isAdmin||isTeacher)&&<form onSubmit={saveAssignment} style={{...card,display:'grid',gap:12}}>
