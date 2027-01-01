@@ -1664,5 +1664,39 @@ service cloud.firestore {
     match /{collection}/{document=**} {
       allow read, write: if isSuperAdmin() && collection != 'schools';
     }
-  }
+  }    // HOMEWORK CHECKING — isolated records; existing homework collections remain unchanged.
+    match /homeworkChecks/{checkId} {
+      allow read: if isSuperAdmin()
+        || belongsToMyActiveSchool(resource.data.schoolId)
+        || (homeworkTeacherCanPerform('View', resource.data.className)
+          && resource.data.schoolId == userDoc().data.schoolId);
+      allow create: if isSuperAdmin()
+        || (belongsToMyActiveSchool(request.resource.data.schoolId)
+          && request.resource.data.studentId is string
+          && request.resource.data.className is string
+          && request.resource.data.date is string
+          && request.resource.data.kind in ['Copy', 'Online']
+          && request.resource.data.status in ['Complete', 'Partial', 'Not Done'])
+        || (homeworkTeacherCanPerform('Add', request.resource.data.className)
+          && request.resource.data.schoolId == userDoc().data.schoolId
+          && request.resource.data.studentId is string
+          && request.resource.data.date is string
+          && request.resource.data.kind in ['Copy', 'Online']
+          && request.resource.data.status in ['Complete', 'Partial', 'Not Done']);
+      allow update: if isSuperAdmin()
+        || (belongsToMyActiveSchool(resource.data.schoolId)
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.date == resource.data.date)
+        || (homeworkTeacherCanPerform('Edit', resource.data.className)
+          && resource.data.schoolId == userDoc().data.schoolId
+          && request.resource.data.schoolId == resource.data.schoolId
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.className == resource.data.className
+          && request.resource.data.date == resource.data.date);
+      allow delete: if isSuperAdmin() || belongsToMyActiveSchool(resource.data.schoolId);
+    }
+
+
 }
