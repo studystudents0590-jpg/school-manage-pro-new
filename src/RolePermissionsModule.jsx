@@ -8,7 +8,7 @@ const MODULE_GROUPS = [
  {group:'Dashboard & Administration',modules:['Dashboard','Schools Management','School Admins','Roles & Permissions','Subscription & Plans','System Settings','School Profile','Profile Update Requests']},
  {group:'Academic Management',modules:['Students','Admission','Teachers & Staff','Teacher Attendance','Classes & Sections','Subjects & Syllabus','Timetable','Attendance','Examinations','Results & Report Cards','Student Performance & Progress','Homework']},
  {group:'Finance Management',modules:['Fee Status','Fee Collection','Fee Structure','Fee Dues','Fee Defaulter Management','Student Ledger','Fee Receipts','Discount & Scholarship','Expenses','Financial Reports','Parent Communication & Call Remarks']},
- {group:'Communication',modules:['Parent Portal','Student Portal','Notices','SMS & Notifications','Online Messages','Homework Updates','Admit Cards']},
+ {group:'Communication',modules:['Parent Portal','Student Portal','Notices','SMS & Notifications','Online Messages','Admit Cards']},
  {group:'Other Services',modules:['Certificates','ID Cards','Library','Transport','Inventory','Staff Payroll','Backup & Security','Reports & Analytics']}
 ];
 const PARENT_COMMUNICATION_ACTIONS = ['View','Call','Add','Delete'];
