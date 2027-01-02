@@ -15,7 +15,7 @@ const defaults={
 };
 const phoneOf=s=>s.parentPhone||s.guardianPhone||s.fatherMobile||s.motherMobile||s.mobile||s.phone||s.contactNumber||'';
 export default function HomeworkCheckingModule({schoolId,schoolName,profile,students=[],isTeacher=false,availableSubjects=[]}){
- const [kind,setKind]=useState('Copy'),[className,setClassName]=useState(''),[subject,setSubject]=useState('All Subjects'),[date,setDate]=useState(today()),[mode,setMode]=useState('Individual'),[channel,setChannel]=useState('SMS');
+ const [kind,setKind]=useState('Copy'),[className,setClassName]=useState(''),[subject,setSubject]=useState('All Subjects'),[date,setDate]=useState(today()),[mode,setMode]=useState('Individual'),[channel,setChannel]=useState('SMS'),[checkingType,setCheckingType]=useState('Individual Subject');
  const [rows,setRows]=useState([]),[checks,setChecks]=useState({}),[remarks,setRemarks]=useState({}),[templates,setTemplates]=useState(defaults),[showTemplates,setShowTemplates]=useState(false),[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
  useEffect(()=>{try{const saved=localStorage.getItem(`homework-message-templates-${schoolId}`);if(saved)setTemplates({...defaults,...JSON.parse(saved)});}catch{}},[schoolId]);
  const saveTemplates=()=>{try{localStorage.setItem(`homework-message-templates-${schoolId}`,JSON.stringify(templates));setMsg('Message templates saved on this device.');}catch{setMsg('Could not save templates on this device.');}};
@@ -26,7 +26,7 @@ export default function HomeworkCheckingModule({schoolId,schoolName,profile,stud
   if(!schoolId||!className||!date)return;
   const q=query(collection(db,'homeworkChecks'),where('schoolId','==',schoolId),where('className','==',className),where('date','==',date),where('kind','==',kind));
   return onSnapshot(q,snap=>{
-   const next={};snap.docs.forEach(d=>{const x={id:d.id,...d.data()};if(subject==='All Subjects'||x.subject===subject)next[`${x.studentId}__${x.subject}`]=x;});
+   const next={};snap.docs.forEach(d=>{const x={id:d.id,...d.data()};if(x.subject==='__ALL_SUBJECTS__')next[`${x.studentId}__ALL_SUBJECTS`]=x;else if(subject==='All Subjects'||x.subject===subject)next[`${x.studentId}__${x.subject}`]=x;});
    setRows(snap.docs.map(d=>({id:d.id,...d.data()})));setChecks(prev=>({...prev,...Object.fromEntries(Object.entries(next).map(([k,v])=>[k,v.status]))}));
    setRemarks(prev=>({...prev,...Object.fromEntries(Object.entries(next).map(([k,v])=>[k,v.remarks||'']))}));
   },e=>setMsg('Checking records could not load: '+e.message));
@@ -37,7 +37,31 @@ export default function HomeworkCheckingModule({schoolId,schoolName,profile,stud
   const raw=templates[status]||defaults[status];
   return raw.replaceAll('{student_name}',student.name||student.studentName||'Student').replaceAll('{class}',getClassLabel(student.className)).replaceAll('{subject}',sub).replaceAll('{date}',displayDate(date)).replaceAll('{school_name}',schoolName||'School').replaceAll('{remarks}',remark||'Homework is incomplete');
  };
+
+ const allKey=st=>`${st.id}__ALL_SUBJECTS`;
+ const allMessage=(status,st,remark)=>`Dear Parent,\nYour child ${st.name||st.studentName||'Student'} (${getClassLabel(st.className)})'s homework for all subjects has been checked.\nOverall Status: ${status}\nTeacher Remarks: ${remark||'No additional remarks.'}\nDate: ${displayDate(date)}\nThank you, ${schoolName||'School'}.`;
+ const saveAllSubjects=async()=>{
+  if(!className)return setMsg('Please select a class.');
+  setBusy(true);setMsg('');
+  try{
+   for(const st of filtered){
+    const key=allKey(st),status=checks[key]; if(!status)continue;
+    const old=rows.find(x=>x.studentId===st.id&&x.subject==='__ALL_SUBJECTS__'&&x.kind===kind&&x.date===date);
+    const data={schoolId,className,studentId:st.id,studentName:st.name||st.studentName||'',parentUid:st.parentUid||'',parentPhone:phoneOf(st),subject:'__ALL_SUBJECTS__',kind,date,status,remarks:remarks[key]||'',message:allMessage(status,st,remarks[key]),updatedAt:serverTimestamp(),updatedBy:profile?.name||profile?.displayName||''};
+    if(old)await updateDoc(doc(db,'homeworkChecks',old.id),data); else await addDoc(collection(db,'homeworkChecks'),{...data,createdAt:serverTimestamp()});
+   }
+   setMsg('All Subjects checking saved successfully.');
+  }catch(e){setMsg('Save failed: '+e.message);}finally{setBusy(false);}
+ };
+ const launchAllSubjects=st=>{
+  const key=allKey(st),status=checks[key]; if(!status)return;
+  const phone=phoneOf(st).replace(/[^\d+]/g,''); const body=allMessage(status,st,remarks[key]);
+  if(channel==='WhatsApp'){if(!phone){setMsg(`Mobile number missing for ${st.name||st.studentName}.`);return;}window.open(`https://wa.me/${phone}?text=${encodeURIComponent(body)}`,'_blank','noopener,noreferrer');}
+  else if(channel==='SMS'){if(!phone){setMsg(`Mobile number missing for ${st.name||st.studentName}.`);return;}window.location.href=`sms:${phone}?body=${encodeURIComponent(body)}`;}
+  else setMsg('App notification requires an active Parent App notification service.');
+ };
  const save=async()=>{
+  if(checkingType==='All Subjects')return saveAllSubjects();
   if(!className)return setMsg('Please select a class.');
   setBusy(true);setMsg('');
   try{
@@ -74,7 +98,11 @@ export default function HomeworkCheckingModule({schoolId,schoolName,profile,stud
  const selectedSubjects=subject==='All Subjects'?(subjects.length?subjects:['Homework']):[subject];
  return <div style={{...{background:'#fff',border:'1px solid #e2e8f0',borderRadius:13,padding:14,marginTop:12}}}>
   <h3 style={{marginTop:0}}>Homework Checking</h3>
-  <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:12}}>
+  <label style={{display:'block',fontWeight:700,marginBottom:10}}>Checking Type
+   <select style={field} value={checkingType} onChange={e=>setCheckingType(e.target.value)}><option>Individual Subject</option><option>All Subjects</option></select>
+  </label>
+  {checkingType==='Individual Subject'&&<>
+  <div style={{display:'flex' ,gap:8,flexWrap:'wrap',marginBottom:12}}>
    {['Copy','Online'].map(x=><button key={x} style={kind===x?btn:soft} onClick={()=>setKind(x)}>{x} Checking</button>)}
   </div>
   <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:9}}>
@@ -112,5 +140,28 @@ export default function HomeworkCheckingModule({schoolId,schoolName,profile,stud
   </div>
   {msg&&<p style={{padding:9,background:'#eff6ff',borderRadius:8,color:'#1e40af'}}>{msg}</p>}
   <p style={{fontSize:12,color:'#64748b'}}>SMS/WhatsApp opens the device's compose screen; the app cannot verify delivery or mark Sent automatically. Bulk mode prepares each selected message but the device may require individual send confirmation. App notification requires Parent App infrastructure.</p>
+  </>}
+  {checkingType==='All Subjects'&&<div>
+   <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:9}}>
+    <label>Class<select style={field} value={className} onChange={e=>setClassName(e.target.value)}><option value="">Select Class</option>{classes.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}</select></label>
+    <label>Date<input type="date" style={field} value={date} onChange={e=>setDate(e.target.value)}/></label>
+   </div>
+   <div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'12px 0'}}>
+    <label>Message Method<select style={field} value={channel} onChange={e=>setChannel(e.target.value)}><option>SMS</option><option>WhatsApp</option><option>App</option></select></label>
+    <label>Send Mode<select style={field} value={mode} onChange={e=>setMode(e.target.value)}><option>Individual</option><option>Bulk</option></select></label>
+   </div>
+   {!className?<p style={{color:'#64748b'}}>Select a class to view students.</p>:!filtered.length?<p style={{color:'#64748b'}}>No students found in this class.</p>:filtered.map(st=>{
+    const key=allKey(st),status=checks[key],saved=rows.find(x=>x.studentId===st.id&&x.subject==='__ALL_SUBJECTS__'&&x.kind===kind&&x.date===date);
+    return <div key={st.id} style={{borderTop:'1px solid #e2e8f0',padding:'12px 0'}}>
+     <b>{st.name||st.studentName}</b><span style={{color:'#64748b',fontSize:12}}> · {getClassLabel(st.className)}</span>
+     <div style={{fontSize:12,color:'#64748b',margin:'8px 0 5px'}}>Overall Homework Status – All Subjects</div>
+     <div style={{display:'flex',gap:5,flexWrap:'wrap'}}>{['Complete','Partial','Not Done'].map(v=><button key={v} onClick={()=>setChecks(p=>({...p,[key]:v}))} style={{...soft,background:status===v?(v==='Complete'?'#dcfce7':v==='Partial'?'#fef3c7':'#fee2e2'):'#eef2ff',color:status===v?'#111827':'#1e40af',border:status===v?'2px solid #64748b':'1px solid transparent',borderRadius:20,padding:'7px 11px'}}>{status===v?'● ':'○ '}{v}</button>)}</div>
+     <label style={{display:'block',marginTop:7,fontSize:12}}>Teacher Remarks<input style={field} value={remarks[key]||''} onChange={e=>setRemarks(p=>({...p,[key]:e.target.value}))} placeholder="Enter overall remarks"/></label>
+     <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',marginTop:7}}><button style={btn} onClick={()=>launchAllSubjects(st)}>Send Message</button><span style={{fontSize:12,color:'#64748b'}}>{saved?'Saved · ':''}{saved?.deliveryStatus==='Sent'?'Sent':'Not Sent'}</span></div>
+    </div>;
+   })}
+   <div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:12}}><button style={btn} disabled={busy} onClick={saveAllSubjects}>{busy?'Saving…':'Save All Subjects Checking'}</button><button style={soft} onClick={()=>setMsg(channel==='App'?'App bulk notifications are not connected in this project yet.':'Bulk sending requires an approved SMS/WhatsApp gateway; each parent message remains separate.')}>Bulk Send</button></div>
+   <p style={{fontSize:12,color:'#64748b'}}>All Subjects sends one overall message per student. Subject names and homework names are not included. SMS/WhatsApp opens the device composer; delivery cannot be verified automatically.</p>
+  </div>}
  </div>;
 }
