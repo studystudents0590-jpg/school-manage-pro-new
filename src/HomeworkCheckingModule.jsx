@@ -9,17 +9,23 @@ const soft={...btn,background:'#eef2ff',color:'#1e40af'};
 const today=()=>new Date().toLocaleDateString('en-CA');
 const displayDate=value=>{if(!value)return '';const [y,m,d]=value.split('-').map(Number);return new Date(y,m-1,d).toLocaleDateString('en-IN',{day:'2-digit',month:'long',year:'numeric'});};
 const defaults={
- Complete:'Dear Parent, your child {student_name} ({class}) has completed today\'s {subject} homework dated {date}. Thank you, {school_name}.',
- Partial:'Dear Parent, your child {student_name} ({class}) has partially completed today\'s {subject} homework dated {date}. Remarks: {remarks}. Kindly ensure the remaining work is completed. {school_name}.',
- 'Not Done':'Dear Parent, your child {student_name} ({class}) has not completed today\'s {subject} homework dated {date}. Kindly ensure completion. {school_name}.',
- 'All Subjects':'Dear Parent, your child {student_name} ({class})\'s homework for all subjects has been checked. Overall Status: {overall_status}. {remarks} Date: {date}. Thank you, {school_name}.'
+ individual:{
+  Complete:'प्रिय अभिभावक, आपके बच्चे {student_name} ({class}) ने {date} को {subject} का गृहकार्य पूरा कर लिया है। बहुत अच्छा प्रयास! इसी तरह मेहनत जारी रखें। {remarks} धन्यवाद! {school_name}',
+  Partial:'प्रिय अभिभावक, आपके बच्चे {student_name} ({class}) ने {date} को {subject} का कुछ गृहकार्य किया है, लेकिन कुछ कार्य अभी अधूरा है। कृपया थोड़ा ध्यान दें और बच्चे को पूरा गृहकार्य करने के लिए प्रेरित करें। {remarks} धन्यवाद! {school_name}',
+  'Not Done':'प्रिय अभिभावक, आपके बच्चे {student_name} ({class}) ने {date} को {subject} का गृहकार्य बिल्कुल नहीं किया है। कृपया बच्चे की पढ़ाई पर विशेष ध्यान दें और सुनिश्चित करें कि वह गृहकार्य पूरा करे। {remarks} धन्यवाद! {school_name}'
+ },
+ all:{
+  Complete:'प्रिय अभिभावक, आपके बच्चे {student_name} ({class}) ने {date} को सभी विषयों का गृहकार्य पूरा कर लिया है। बहुत अच्छा प्रयास! इसी तरह मेहनत जारी रखें। {remarks} धन्यवाद! {school_name}',
+  Partial:'प्रिय अभिभावक, आपके बच्चे {student_name} ({class}) ने {date} को सभी विषयों के गृहकार्य में से कुछ कार्य पूरा किया है, लेकिन कुछ कार्य अभी अधूरा है। कृपया थोड़ा ध्यान दें और बच्चे को सभी विषयों का गृहकार्य पूरा करने के लिए प्रेरित करें। {remarks} धन्यवाद! {school_name}',
+  'Not Done':'प्रिय अभिभावक, आपके बच्चे {student_name} ({class}) ने {date} को किसी भी विषय का गृहकार्य नहीं किया है। कृपया बच्चे की पढ़ाई पर विशेष ध्यान दें और सुनिश्चित करें कि वह सभी विषयों का गृहकार्य नियमित रूप से करे। {remarks} धन्यवाद! {school_name}'
+ }
 };
 const phoneOf=s=>s.parentPhone||s.guardianPhone||s.fatherMobile||s.motherMobile||s.mobile||s.phone||s.contactNumber||'';
 export default function HomeworkCheckingModule({schoolId,schoolName,profile,students=[],isTeacher=false,availableSubjects=[]}){
  const [kind,setKind]=useState('Copy'),[className,setClassName]=useState(''),[subject,setSubject]=useState('All Subjects'),[date,setDate]=useState(today()),[mode,setMode]=useState('Individual'),[channel,setChannel]=useState('SMS'),[checkingType,setCheckingType]=useState('Individual Subject');
  const [rows,setRows]=useState([]),[checks,setChecks]=useState({}),[remarks,setRemarks]=useState({}),[templates,setTemplates]=useState(defaults),[showTemplates,setShowTemplates]=useState(false),[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
- useEffect(()=>{try{const saved=localStorage.getItem(`homework-message-templates-${schoolId}`);if(saved)setTemplates({...defaults,...JSON.parse(saved)});}catch{}},[schoolId]);
- const saveTemplates=()=>{try{localStorage.setItem(`homework-message-templates-${schoolId}`,JSON.stringify(templates));setMsg('Message templates saved on this device.');}catch{setMsg('Could not save templates on this device.');}};
+ useEffect(()=>{try{const saved=localStorage.getItem(`homework-message-templates-${schoolId}`);if(saved){const parsed=JSON.parse(saved);setTemplates({individual:{...defaults.individual,...(parsed.individual||{})},all:{...defaults.all,...(parsed.all||{})}});}}catch{}},[schoolId]);
+ const saveTemplates=()=>{try{localStorage.setItem(`homework-message-templates-${schoolId}`,JSON.stringify(templates));setMsg('Templates saved. They will remain saved until you update them.');}catch{setMsg('Could not save templates on this device.');}};
 
  const classes=useMemo(()=>CLASS_OPTIONS,[ ]);
  const roster=useMemo(()=>students.filter(s=>normalizeClassKey(s.className)===normalizeClassKey(className)),[students,className]);
@@ -35,12 +41,14 @@ export default function HomeworkCheckingModule({schoolId,schoolName,profile,stud
  const subjects=[...new Set(availableSubjects.filter(x=>normalizeClassKey(x.className)===normalizeClassKey(className)).map(x=>String(x.subjectName||'').trim()).filter(Boolean))];
  const filtered=roster;
  const template=(status,student,sub,remark)=>{
-  const raw=templates[status]||defaults[status];
-  return raw.replaceAll('{student_name}',student.name||student.studentName||'Student').replaceAll('{class}',getClassLabel(student.className)).replaceAll('{subject}',sub).replaceAll('{date}',displayDate(date)).replaceAll('{school_name}',schoolName||'School').replaceAll('{remarks}',remark||'');
+  const raw=templates.individual?.[status]||defaults.individual[status];
+  let message=raw.replaceAll('{student_name}',student.name||student.studentName||'Student').replaceAll('{class}',getClassLabel(student.className)).replaceAll('{subject}',sub).replaceAll('{date}',displayDate(date)).replaceAll('{school_name}',schoolName||'School').replaceAll('{remarks}',remark?`शिक्षक की टिप्पणी: ${remark}`:'');
+  if(!raw.includes('{date}'))message+=`\nदिनांक: ${displayDate(date)}`;
+  return message;
  };
 
  const allKey=st=>`${st.id}__ALL_SUBJECTS`;
- const allMessage=(status,st,remark)=>{const raw=templates['All Subjects']||defaults['All Subjects'];return raw.replaceAll('{student_name}',st.name||st.studentName||'Student').replaceAll('{class}',getClassLabel(st.className)).replaceAll('{overall_status}',status).replaceAll('{remarks}',remark||'').replaceAll('{date}',displayDate(date)).replaceAll('{school_name}',schoolName||'School');};
+ const allMessage=(status,st,remark)=>{const raw=templates.all?.[status]||defaults.all[status];let message=raw.replaceAll('{student_name}',st.name||st.studentName||'Student').replaceAll('{class}',getClassLabel(st.className)).replaceAll('{overall_status}',status).replaceAll('{remarks}',remark?`शिक्षक की टिप्पणी: ${remark}`:'').replaceAll('{date}',displayDate(date)).replaceAll('{school_name}',schoolName||'School');if(!raw.includes('{date}'))message+=`\nदिनांक: ${displayDate(date)}`;return message;};
  const saveAllSubjects=async()=>{
   if(!className)return setMsg('Please select a class.');
   setBusy(true);setMsg('');
@@ -114,12 +122,13 @@ export default function HomeworkCheckingModule({schoolId,schoolName,profile,stud
   <div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'12px 0'}}>
    <label>Message Method<select style={field} value={channel} onChange={e=>setChannel(e.target.value)}><option>SMS</option><option>WhatsApp</option><option>App</option></select></label>
    <label>Send Mode<select style={field} value={mode} onChange={e=>setMode(e.target.value)}><option>Individual</option><option>Bulk</option></select></label>
-   <button style={soft} onClick={()=>setShowTemplates(v=>!v)}>Message Templates</button>
+   <button style={soft} onClick={()=>setShowTemplates(v=>!v)}>Individual Subject Templates</button>
   </div>
   {showTemplates&&<div style={{background:'#f8fafc',padding:10,borderRadius:9,marginBottom:12}}>
-   <b>Default messages (editable)</b>
-   {Object.keys(defaults).map(k=><label key={k} style={{display:'block',marginTop:8}}>{k}<textarea rows="3" style={field} value={templates[k]} onChange={e=>setTemplates(p=>({...p,[k]:e.target.value}))}/></label>)}
-   <button style={soft} onClick={saveTemplates}>Save Templates on This Device</button><small>Templates are saved on this device/browser, not synced to other teachers' devices.</small>
+   <b>Individual Subject Templates (editable)</b>
+   {Object.keys(defaults.individual).map(k=><label key={k} style={{display:'block',marginTop:8}}>{k}<textarea rows="3" style={field} value={templates.individual[k]} onChange={e=>setTemplates(p=>({...p,individual:{...p.individual,[k]:e.target.value}}))}/></label>)}
+   <button style={soft} onClick={saveTemplates}>Save / Update Individual Templates</button>
+   <small>Subject name and date are inserted automatically when their placeholders are used. Saved until you update them.</small>
   </div>}
   {!className?<p style={{color:'#64748b'}}>Select a class to view students.</p>:!filtered.length?<p style={{color:'#64748b'}}>No students found in this class.</p>:filtered.map(st=><div key={st.id} style={{borderTop:'1px solid #e2e8f0',padding:'12px 0'}}>
    <b>{st.name||st.studentName}</b><span style={{color:'#64748b',fontSize:12}}> · {getClassLabel(st.className)}</span>
@@ -150,13 +159,13 @@ export default function HomeworkCheckingModule({schoolId,schoolName,profile,stud
    <div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'12px 0'}}>
     <label>Message Method<select style={field} value={channel} onChange={e=>setChannel(e.target.value)}><option>SMS</option><option>WhatsApp</option><option>App</option></select></label>
     <label>Send Mode<select style={field} value={mode} onChange={e=>setMode(e.target.value)}><option>Individual</option><option>Bulk</option></select></label>
-    <button style={soft} onClick={()=>setShowTemplates(v=>!v)}>Message Templates</button>
+    <button style={soft} onClick={()=>setShowTemplates(v=>!v)}>All Subjects Message Templates</button>
    </div>
    {showTemplates&&<div style={{background:'#f8fafc',padding:10,borderRadius:9,marginBottom:12}}>
-    <b>Default messages (editable)</b>
-    {Object.keys(defaults).map(k=><label key={k} style={{display:'block',marginTop:8}}>{k}<textarea rows="3" style={field} value={templates[k]||defaults[k]} onChange={e=>setTemplates(p=>({...p,[k]:e.target.value}))}/></label>)}
-    <button style={soft} onClick={saveTemplates}>Save Templates on This Device</button>
-    <small>Templates are saved on this device/browser, not synced to other teachers' devices.</small>
+    <b>All Subjects Templates (editable)</b>
+    {Object.keys(defaults.all).map(k=><label key={k} style={{display:'block',marginTop:8}}>{k}<textarea rows="3" style={field} value={templates.all[k]} onChange={e=>setTemplates(p=>({...p,all:{...p.all,[k]:e.target.value}}))}/></label>)}
+    <button style={soft} onClick={saveTemplates}>Save / Update All Subjects Templates</button>
+    <small>One message per student. Date is included automatically if the template omits {'{date}'}. Saved until you update them.</small>
    </div>}
    {!className?<p style={{color:'#64748b'}}>Select a class to view students.</p>:!filtered.length?<p style={{color:'#64748b'}}>No students found in this class.</p>:filtered.map(st=>{
     const key=allKey(st),status=checks[key],saved=rows.find(x=>x.studentId===st.id&&x.subject==='__ALL_SUBJECTS__'&&x.kind===kind&&x.date===date);
