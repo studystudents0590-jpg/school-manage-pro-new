@@ -11,7 +11,8 @@ const displayDate=value=>{if(!value)return '';const [y,m,d]=value.split('-').map
 const defaults={
  Complete:'Dear Parent, your child {student_name} ({class}) has completed today\'s {subject} homework dated {date}. Thank you, {school_name}.',
  Partial:'Dear Parent, your child {student_name} ({class}) has partially completed today\'s {subject} homework dated {date}. Remarks: {remarks}. Kindly ensure the remaining work is completed. {school_name}.',
- 'Not Done':'Dear Parent, your child {student_name} ({class}) has not completed today\'s {subject} homework dated {date}. Kindly ensure completion. {school_name}.'
+ 'Not Done':'Dear Parent, your child {student_name} ({class}) has not completed today\'s {subject} homework dated {date}. Kindly ensure completion. {school_name}.',
+ 'All Subjects':'Dear Parent, your child {student_name} ({class})\'s homework for all subjects has been checked. Overall Status: {overall_status}. {remarks} Date: {date}. Thank you, {school_name}.'
 };
 const phoneOf=s=>s.parentPhone||s.guardianPhone||s.fatherMobile||s.motherMobile||s.mobile||s.phone||s.contactNumber||'';
 export default function HomeworkCheckingModule({schoolId,schoolName,profile,students=[],isTeacher=false,availableSubjects=[]}){
@@ -35,11 +36,11 @@ export default function HomeworkCheckingModule({schoolId,schoolName,profile,stud
  const filtered=roster;
  const template=(status,student,sub,remark)=>{
   const raw=templates[status]||defaults[status];
-  return raw.replaceAll('{student_name}',student.name||student.studentName||'Student').replaceAll('{class}',getClassLabel(student.className)).replaceAll('{subject}',sub).replaceAll('{date}',displayDate(date)).replaceAll('{school_name}',schoolName||'School').replaceAll('{remarks}',remark||'Homework is incomplete');
+  return raw.replaceAll('{student_name}',student.name||student.studentName||'Student').replaceAll('{class}',getClassLabel(student.className)).replaceAll('{subject}',sub).replaceAll('{date}',displayDate(date)).replaceAll('{school_name}',schoolName||'School').replaceAll('{remarks}',remark||'');
  };
 
  const allKey=st=>`${st.id}__ALL_SUBJECTS`;
- const allMessage=(status,st,remark)=>`Dear Parent,\nYour child ${st.name||st.studentName||'Student'} (${getClassLabel(st.className)})'s homework for all subjects has been checked.\nOverall Status: ${status}\nTeacher Remarks: ${remark||'No additional remarks.'}\nDate: ${displayDate(date)}\nThank you, ${schoolName||'School'}.`;
+ const allMessage=(status,st,remark)=>{const raw=templates['All Subjects']||defaults['All Subjects'];return raw.replaceAll('{student_name}',st.name||st.studentName||'Student').replaceAll('{class}',getClassLabel(st.className)).replaceAll('{overall_status}',status).replaceAll('{remarks}',remark||'').replaceAll('{date}',displayDate(date)).replaceAll('{school_name}',schoolName||'School');};
  const saveAllSubjects=async()=>{
   if(!className)return setMsg('Please select a class.');
   setBusy(true);setMsg('');
@@ -127,7 +128,7 @@ export default function HomeworkCheckingModule({schoolId,schoolName,profile,stud
     <div style={{display:'flex',gap:5,flexWrap:'wrap'}}>
      {['Complete','Partial','Not Done'].map(v=><button key={v} onClick={()=>setChecks(p=>({...p,[key]:v}))} style={{...soft,background:status===v?(v==='Complete'?'#dcfce7':v==='Partial'?'#fef3c7':'#fee2e2'):'#eef2ff',color:status===v?'#111827':'#1e40af',border:status===v?'2px solid #64748b':'1px solid transparent',borderRadius:20,padding:'7px 11px'}}>{status===v?'● ':'○ '}{v}</button>)}
     </div>
-    {status==='Partial'&&<label style={{display:'block',marginTop:7,fontSize:12}}>Remarks<input style={field} value={remarks[key]||''} onChange={e=>setRemarks(p=>({...p,[key]:e.target.value}))} placeholder="What work is remaining?"/></label>}
+    <label style={{display:'block',marginTop:7,fontSize:12}}>Teacher Remarks (Optional)<input style={field} value={remarks[key]||''} onChange={e=>setRemarks(p=>({...p,[key]:e.target.value}))} placeholder="Enter remarks (optional)"/></label>
     <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',marginTop:7}}>
      <button style={btn} onClick={()=>launch(st,sub)}>{mode==='Individual'?'Send':'Send Individual'}</button>
      <span style={{fontSize:12,color:'#64748b'}}>{rows.find(x=>x.studentId===st.id&&x.subject===sub)?.deliveryStatus==='Sent'?'Sent':'Not Sent'}</span>
@@ -149,7 +150,14 @@ export default function HomeworkCheckingModule({schoolId,schoolName,profile,stud
    <div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'12px 0'}}>
     <label>Message Method<select style={field} value={channel} onChange={e=>setChannel(e.target.value)}><option>SMS</option><option>WhatsApp</option><option>App</option></select></label>
     <label>Send Mode<select style={field} value={mode} onChange={e=>setMode(e.target.value)}><option>Individual</option><option>Bulk</option></select></label>
+    <button style={soft} onClick={()=>setShowTemplates(v=>!v)}>Message Templates</button>
    </div>
+   {showTemplates&&<div style={{background:'#f8fafc',padding:10,borderRadius:9,marginBottom:12}}>
+    <b>Default messages (editable)</b>
+    {Object.keys(defaults).map(k=><label key={k} style={{display:'block',marginTop:8}}>{k}<textarea rows="3" style={field} value={templates[k]||defaults[k]} onChange={e=>setTemplates(p=>({...p,[k]:e.target.value}))}/></label>)}
+    <button style={soft} onClick={saveTemplates}>Save Templates on This Device</button>
+    <small>Templates are saved on this device/browser, not synced to other teachers' devices.</small>
+   </div>}
    {!className?<p style={{color:'#64748b'}}>Select a class to view students.</p>:!filtered.length?<p style={{color:'#64748b'}}>No students found in this class.</p>:filtered.map(st=>{
     const key=allKey(st),status=checks[key],saved=rows.find(x=>x.studentId===st.id&&x.subject==='__ALL_SUBJECTS__'&&x.kind===kind&&x.date===date);
     return <div key={st.id} style={{borderTop:'1px solid #e2e8f0',padding:'12px 0'}}>
